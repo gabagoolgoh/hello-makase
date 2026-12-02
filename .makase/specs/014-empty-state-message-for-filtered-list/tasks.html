@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tasks 014: Empty-state message for filtered list</title>
+  <meta name="makase-status" content="Proposed">
+  <meta name="makase-type" content="code">
+  <meta name="makase-id" content="014">
+  <meta name="makase-depends-on" content="012">
+  <meta name="makase-merge" content="ask">
+  <link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+<main class="doc">
+
+  <h1>Tasks 014: Empty-state message for filtered list</h1>
+
+  <dl class="meta">
+    <dt>Status</dt><dd><span class="badge proposed">Proposed</span></dd>
+    <dt>Type</dt><dd>code</dd>
+    <dt>Spec</dt><dd><a href="spec.html">Empty-state message for filtered list</a></dd>
+  </dl>
+
+<table class="groups">
+  <tr><td>A</td><td>Show a filter-specific empty-state message in the list area</td></tr>
+</table>
+
+<ol class="tasks">
+  <li data-group="A">☐ <strong>A1. Add jsdom tests in <code>frontend/test/app.test.mjs</code> for cases 1&ndash;13: the three filter-specific messages on empty tabs, switching and re-clicking empty tabs, adding under each tab, toggling into and out of a filter, deleting and clearing done items, and a failed initial load.</strong></li>
+  <li data-group="A">☐ <strong>A2. Render a non-interactive <code>&lt;p class="empty"&gt;</code> in the list area from <code>render()</code> in <code>frontend/src/app.js</code> when <code>visibleTodos()</code> is empty, with copy chosen by the active filter, and remove it when matching rows render.</strong></li>
+  <li data-group="A">☐ <strong>A3. Style <code>.empty</code> in <code>frontend/src/style.css</code> as a quiet centred message in the list area using the existing <code>#71717a</code> muted colour from the picked look.</strong></li>
+  <li data-group="A">☐ <strong>A4. Run <code>uv run pytest</code> and fix failures until the new empty-state cases and the existing front-end, API and server tests all pass.</strong></li>
+</ol>
+
+</main>
+</body>
+</html>
