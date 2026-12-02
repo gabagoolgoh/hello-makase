@@ -1,0 +1,167 @@
+<!doctype html>
+<!--
+  makase spec template. Copy to specs/NNN-slug/spec.html and fill in.
+  The <meta name="makase-*"> tags are machine-readable: the orchestrator greps
+  them to build the queue. Keep them accurate, keep the visible badge in sync
+  with the meta status. Five of them are optional pins, documented inline
+  below — leave a pin's tag out entirely when you have nothing to pin.
+  Three of the five share one rule: makase may write it, only a human clears
+  it, and the item is not claimable while it is present.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spec 014: Empty-state message for filtered list</title>
+  <meta name="makase-status" content="Approved">
+  <meta name="makase-type" content="code">
+  <meta name="makase-id" content="014">
+  <meta name="makase-walk" content="short">
+  <meta name="makase-walk-says" content="short: by type, because the router could not route it (its answer held no JSON object)">
+  <!-- Optional. Only for pinned dependencies you set by hand: a comma-separated
+       list of item ids this one cannot start before. The analyzer derives edges
+       on its own and may add to this, but never overwrites what is pinned here.
+       Leave the tag out entirely when you have nothing to pin. -->
+  <meta name="makase-depends-on" content="012">
+  <!-- Optional. "auto" pre-approves this item for merge without the human gate;
+       absent or "ask" means the merge waits for you (ADR 003). Set it in the
+       same act as approving the spec — a standing permission to skip a gate is
+       a decision, so it belongs in git rather than in a settings screen. -->
+  <meta name="makase-merge" content="ask">
+  <!-- Written by makase, cleared by a human. Names the vision amendment whose
+       change may have invalidated this spec — the anchor id of an <dd> in the
+       vision's amendment log, e.g. "am-2026-08-28-chat-rule". While it is
+       present the item is NOT claimable: re-spec it or decide it still stands,
+       then delete the tag and its visible note. -->
+  <meta name="makase-vision-check" content="">
+  <!-- Written by makase, cleared by a human. Names an item this one depended on
+       that has since been Abandoned (ADR 006), e.g. "007". While it is present
+       the item is NOT claimable: abandon this item too, or decide it stands
+       without that dependency, then delete the tag and its visible note.
+       Abandoning never cascades — this pin is what makes a human look. -->
+  <meta name="makase-blocked-by-abandoned" content="">
+  <!-- Optional, research specs only: the makase-reading pin says how far the
+       research reads. Its content is one of three values: repo (the repository
+       only), light (one reader and a few pages outside) or web (the full
+       fan-out of subagents). Absent means web, and the pin is ignored on every
+       other type. A brainstorm landing stamps it, with a visible Reading row
+       after Type; a hand-written research spec adds the tag after makase-id
+       itself. The tag is deliberately not spelled out here, because a
+       commented-out tag would be found by the tools that edit the head. -->
+  <link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+<main class="doc">
+
+  <h1>Spec 014: Empty-state message for filtered list</h1>
+  <p class="subtitle">Show a quiet empty-state message when the active filter tab has no matching to-dos.</p>
+
+  <dl class="meta">
+    <dt>Status</dt><dd><span class="badge approved">Approved</span></dd>
+    <dt>Approved</dt><dd>2026-12-02</dd>
+    <dt>Type</dt><dd>code</dd>
+    <dt>Created</dt><dd>2026-12-02</dd>
+    <dt>Depends on</dt><dd>012</dd>
+    <dt>Merge</dt><dd>needs your approval</dd>
+  </dl>
+
+  <h2>Done when</h2>
+  <p>Done when switching to All, Active, or Done with no matching items shows a muted message in the list area instead of blank space, and adding or toggling an item so one matches replaces the message with that row.</p>
+
+  <h2>What</h2>
+  <p>
+    Currently, <code>frontend/src/app.js</code> renders <code>&lt;ul class="todos"&gt;</code> as an empty element whenever
+    <code>visibleTodos()</code> returns no items—whether the list is empty on initial load, after clearing done items, or when switching
+    to a filter tab with no matches. This item adds a quiet, non-interactive empty-state message in the list area whenever the active
+    filter has zero matching to-dos, matching the picked look <em>Empty-state message in the list area when a filter tab has no matches</em>.
+  </p>
+  <p>
+    The message copy depends on the active filter tab and uses the existing muted colour (<code>#71717a</code>) from
+    <code>frontend/src/style.css</code>:
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th>Active filter tab</th>
+        <th>Condition</th>
+        <th>Empty-state message</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>All</td>
+        <td>No to-dos exist</td>
+        <td><code>No to-dos yet</code></td>
+      </tr>
+      <tr>
+        <td>Active</td>
+        <td>No to-dos with <code>done === false</code></td>
+        <td><code>No active to-dos</code></td>
+      </tr>
+      <tr>
+        <td>Done</td>
+        <td>No to-dos with <code>done === true</code></td>
+        <td><code>No done to-dos</code></td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    As soon as at least one item matches the active filter—through adding a to-do, toggling an item's status, or switching to a tab
+    that has matches—the empty-state message is removed and the matching rows render as before. When the last matching item is toggled
+    out of the active filter, deleted, or cleared via <strong>Clear done</strong>, the empty-state message for the active tab appears
+    in its place.
+  </p>
+  <p>
+    This item does <strong>not</strong> cover reordering to-dos in the list (the alternative direction raised and not chosen) or any
+    server-side API or persistence changes.
+  </p>
+
+  <h3>Touchpoints</h3>
+  <ul>
+    <li><code>frontend/src/app.js</code> — <code>createApp</code> (specifically the list rendering inside <code>render</code>) to show the filter-specific empty-state message when <code>visibleTodos()</code> is empty and render normal rows otherwise.</li>
+    <li><code>frontend/src/style.css</code> — add styling for the empty-state element using the existing <code>#71717a</code> muted colour.</li>
+    <li><code>frontend/test/app.test.mjs</code> — add jsdom-backed client tests covering the empty-state cases (run via <code>node --test test/app.test.mjs</code> and wrapped by <code>tests/test_frontend.py</code>).</li>
+    <li><strong>Must not change</strong>: <code>app/main.py</code> and the JSON API (<code>/api/todos</code>, <code>/api/todos/{id}</code>, <code>/api/todos/done</code>), <code>frontend/src/main.js</code>, <code>frontend/index.html</code>, and existing filter-button, add-form, inline-edit, and clear-done behaviours.</li>
+  </ul>
+
+  <h3>Cases</h3>
+  <ol>
+    <li>Initial load returns an empty list on the default <code>All</code> tab: the list area shows <code>No to-dos yet</code> and zero <code>li.todo</code> rows.</li>
+    <li>Switching to <code>Active</code> when all to-dos are done: the list area shows <code>No active to-dos</code> and zero <code>li.todo</code> rows.</li>
+    <li>Switching to <code>Done</code> when all to-dos are active (or when no to-dos exist): the list area shows <code>No done to-dos</code> and zero <code>li.todo</code> rows.</li>
+    <li>Switching repeatedly across empty tabs (<code>All</code>, <code>Active</code>, <code>Done</code>): the message updates to the active tab's copy without duplicating or leaving stale messages behind.</li>
+    <li>Clicking the already-active empty filter tab again: the single empty-state message remains unchanged.</li>
+    <li>Adding a to-do while on <code>All</code> with <code>No to-dos yet</code> shown: the empty-state message is replaced by the newly added to-do row.</li>
+    <li>Adding a to-do while on <code>Active</code> with <code>No active to-dos</code> shown: the empty-state message is replaced by the newly added active to-do row.</li>
+    <li>Adding a to-do while on <code>Done</code> with <code>No done to-dos</code> shown: the new item is active, so <code>No done to-dos</code> remains shown in the list area.</li>
+    <li>Toggling an active item to done (or a done item to active) so a previously empty tab now has a match, then switching to that tab: the matching row renders instead of the empty-state message.</li>
+    <li>Toggling the last matching item out of <code>Active</code> or <code>Done</code>: the row disappears and the active tab's empty-state message (<code>No active to-dos</code> or <code>No done to-dos</code>) appears.</li>
+    <li>Deleting the only to-do on <code>All</code>, or the last matching to-do on <code>Active</code> or <code>Done</code>: the list area immediately shows the active tab's empty-state message.</li>
+    <li>Clicking <strong>Clear done</strong> while on <code>Done</code> (or while on <code>All</code> when only done items exist): the done rows are removed and the active tab's empty-state message appears.</li>
+    <li>Initial <code>GET /api/todos</code> request fails: the error alert is displayed and the empty-state message renders cleanly without throwing.</li>
+  </ol>
+  <p class="note">
+    <strong>Merge gate check (by hand):</strong> Open the app with an empty filter tab and confirm visually that the empty-state message
+    uses the quiet <code>#71717a</code> muted colour and sits cleanly in the list area as shown in the picked look
+    <em>Empty-state message in the list area when a filter tab has no matches</em>.
+  </p>
+
+  <h2 id="look">The picked look: Empty-state message in the list area when a filter tab has no matches</h2>
+  <p>Shown in the brainstorm as the look settled so far: <strong>Empty-state message in the list area when a filter tab has no matches</strong>. makase placed it exactly as it was drawn; its source is <a href="look.html"><code>look.html</code></a>, beside this file. The build matches its layout, hierarchy, placement and token values, not its pixels, and its text is placeholder.</p>
+  <iframe class="look-frame" src="look.html" sandbox="" width="640" height="200" title="The picked look: Empty-state message in the list area when a filter tab has no matches"></iframe>
+
+  <h2>Decisions</h2>
+  <ol class="decisions">
+    <li><strong>Empty-state message over list reordering or wrapping up</strong>: chose showing a quiet empty-state message when a filter tab has no matches — addresses the remaining blank-list gap in one small front-end card; rejected list reordering (larger unrequested scope) and wrapping up the playground immediately.</li>
+    <li><strong>Filter-specific copy</strong>: chose distinct messages per tab (<code>No to-dos yet</code>, <code>No active to-dos</code>, <code>No done to-dos</code>) over a single generic message — tells the user whether the whole list is empty or just the current filter.</li>
+    <li><strong>Muted <code>#71717a</code> styling</strong>: chose reusing the existing <code>#71717a</code> muted colour from <code>frontend/src/style.css</code> rather than introducing a new colour or bordered callout — keeps the empty state quiet and consistent with <code>.remaining</code> and <code>.filter</code>.</li>
+    <li><strong>Non-interactive empty-state element (makase chose)</strong>: makase chose rendering the empty-state message as a non-interactive element excluded from <code>li.todo</code> row-click, toggle, edit, and delete handlers rather than a clickable placeholder row — avoids interfering with existing row-click behaviour and is trivial to adjust in <code>frontend/src/app.js</code> and <code>frontend/src/style.css</code>.</li>
+    <li><strong>Client-only implementation (makase chose)</strong>: makase chose implementing the empty state purely in <code>frontend/src/app.js</code> and <code>frontend/src/style.css</code> with no API or backend changes — filtering is already client-side and the server already returns the full to-do list.</li>
+  </ol>
+
+</main>
+<footer class="doc-footer">
+  makase · spec-driven development · <a href="../000-vision.html">vision</a>
+</footer>
+</body>
+</html>
