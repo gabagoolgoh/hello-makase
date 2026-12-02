@@ -97,6 +97,28 @@ export function createApp({
     return todos;
   }
 
+  function emptyMessage() {
+    if (filter === "active") return "No active to-dos";
+    if (filter === "done") return "No done to-dos";
+    return "No to-dos yet";
+  }
+
+  function renderEmptyState(empty) {
+    const existing = root.querySelector(".empty");
+    if (!empty) {
+      existing?.remove();
+      return;
+    }
+    if (existing) {
+      existing.textContent = emptyMessage();
+      return;
+    }
+    const message = doc.createElement("p");
+    message.className = "empty";
+    message.textContent = emptyMessage();
+    list.before(message);
+  }
+
   function render() {
     const left = todos.filter((todo) => !todo.done).length;
     remaining.textContent = left === 0 ? "Nothing left" : `${left} left`;
@@ -106,7 +128,9 @@ export function createApp({
       button.setAttribute("aria-pressed", String(selected));
     }
     clearDone.disabled = !todos.some((todo) => todo.done);
-    list.replaceChildren(...visibleTodos().map(renderRow));
+    const visible = visibleTodos();
+    list.replaceChildren(...visible.map(renderRow));
+    renderEmptyState(visible.length === 0);
   }
 
   function renderRow(todo) {

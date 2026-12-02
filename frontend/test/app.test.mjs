@@ -979,6 +979,10 @@ function clearDoneButton(document) {
   );
 }
 
+function emptyText(document) {
+  return document.querySelector(".empty")?.textContent ?? null;
+}
+
 test("clear case 5: Clear done sends one request, drops done rows, and keeps active rows, count and tab", async () => {
   const env = setup({
     todos: [
@@ -1167,4 +1171,271 @@ test("clear case 9: clearing closes an editor on a done item and keeps one on an
   assert.ok(editor, "an active item's editor should stay open");
   assert.equal(editor.querySelector('input[name="title"]').value, "Open one");
   assert.equal(rowById(activeStarted.document, 1), null);
+});
+
+test("empty case 1: an empty list on All shows No to-dos yet and no rows", async () => {
+  const env = setup({ todos: [] });
+  const { document } = await env.start();
+
+  assert.equal(emptyText(document), "No to-dos yet");
+  assert.deepEqual(titles(document), []);
+});
+
+test("empty case 2: Active with every todo done shows No active to-dos and no rows", async () => {
+  const env = setup({
+    todos: [
+      { id: 1, title: "Done one", done: true },
+      { id: 2, title: "Done two", done: true },
+    ],
+  });
+  const { document } = await env.start();
+
+  filterButton(document, "Active").click();
+  await flush();
+
+  assert.equal(emptyText(document), "No active to-dos");
+  assert.deepEqual(titles(document), []);
+});
+
+test("empty case 3: Done with every todo active or no todos shows No done to-dos and no rows", async () => {
+  const active = setup({
+    todos: [
+      { id: 1, title: "Open one", done: false },
+      { id: 2, title: "Open two", done: false },
+    ],
+  });
+  const activeStarted = await active.start();
+  filterButton(activeStarted.document, "Done").click();
+  await flush();
+  assert.equal(emptyText(activeStarted.document), "No done to-dos");
+  assert.deepEqual(titles(activeStarted.document), []);
+
+  const empty = setup({ todos: [] });
+  const emptyStarted = await empty.start();
+  filterButton(emptyStarted.document, "Done").click();
+  await flush();
+  assert.equal(emptyText(emptyStarted.document), "No done to-dos");
+  assert.deepEqual(titles(emptyStarted.document), []);
+});
+
+test("empty case 4: switching across empty tabs updates the message without duplicates or stale copy", async () => {
+  const env = setup({ todos: [] });
+  const { document } = await env.start();
+
+  assert.equal(emptyText(document), "No to-dos yet");
+  filterButton(document, "Active").click();
+  await flush();
+  assert.equal(emptyText(document), "No active to-dos");
+  filterButton(document, "Done").click();
+  await flush();
+  assert.equal(emptyText(document), "No done to-dos");
+  filterButton(document, "All").click();
+  await flush();
+  assert.equal(emptyText(document), "No to-dos yet");
+  filterButton(document, "Active").click();
+  await flush();
+  assert.equal(emptyText(document), "No active to-dos");
+  assert.equal(document.querySelectorAll(".empty").length, 1);
+  assert.deepEqual(titles(document), []);
+});
+
+test("empty case 5: clicking the already-active empty tab keeps one unchanged message", async () => {
+  const env = setup({ todos: [] });
+  const { document, calls } = await env.start();
+
+  filterButton(document, "Active").click();
+  await flush();
+  const before = calls.length;
+
+  filterButton(document, "Active").click();
+  await flush();
+
+  assert.equal(emptyText(document), "No active to-dos");
+  assert.equal(document.querySelectorAll(".empty").length, 1);
+  assert.equal(calls.length, before);
+});
+
+test("empty case 6: adding on All replaces No to-dos yet with the new row", async () => {
+  const env = setup({ todos: [] });
+  const { document } = await env.start();
+  assert.equal(emptyText(document), "No to-dos yet");
+
+  const input = document.querySelector('form.add input[name="title"]');
+  input.value = "New task";
+  submit(document.querySelector("form.add"));
+  await flush();
+
+  assert.equal(emptyText(document), null);
+  assert.deepEqual(titles(document), ["New task"]);
+});
+
+test("empty case 7: adding on Active replaces No active to-dos with the new active row", async () => {
+  const env = setup({ todos: [] });
+  const { document } = await env.start();
+  filterButton(document, "Active").click();
+  await flush();
+  assert.equal(emptyText(document), "No active to-dos");
+
+  const input = document.querySelector('form.add input[name="title"]');
+  input.value = "New active task";
+  submit(document.querySelector("form.add"));
+  await flush();
+
+  assert.equal(emptyText(document), null);
+  assert.deepEqual(titles(document), ["New active task"]);
+});
+
+test("empty case 8: adding on Done keeps No done to-dos because the new item is active", async () => {
+  const env = setup({ todos: [] });
+  const { document } = await env.start();
+  filterButton(document, "Done").click();
+  await flush();
+  assert.equal(emptyText(document), "No done to-dos");
+
+  const input = document.querySelector('form.add input[name="title"]');
+  input.value = "New active task";
+  submit(document.querySelector("form.add"));
+  await flush();
+
+  assert.equal(emptyText(document), "No done to-dos");
+  assert.deepEqual(titles(document), []);
+});
+
+test("empty case 9: toggling into a previously empty tab makes its row render instead of the message", async () => {
+  const toDone = setup({ todos: [{ id: 1, title: "Open one", done: false }] });
+  const toDoneStarted = await toDone.start();
+  filterButton(toDoneStarted.document, "Done").click();
+  await flush();
+  assert.equal(emptyText(toDoneStarted.document), "No done to-dos");
+  filterButton(toDoneStarted.document, "All").click();
+  await flush();
+  rowFor(toDoneStarted.document, "Open one").querySelector(".toggle").click();
+  await flush();
+  filterButton(toDoneStarted.document, "Done").click();
+  await flush();
+  assert.equal(emptyText(toDoneStarted.document), null);
+  assert.deepEqual(titles(toDoneStarted.document), ["Open one"]);
+
+  const toActive = setup({ todos: [{ id: 1, title: "Done one", done: true }] });
+  const toActiveStarted = await toActive.start();
+  filterButton(toActiveStarted.document, "Active").click();
+  await flush();
+  assert.equal(emptyText(toActiveStarted.document), "No active to-dos");
+  filterButton(toActiveStarted.document, "All").click();
+  await flush();
+  rowFor(toActiveStarted.document, "Done one").querySelector(".toggle").click();
+  await flush();
+  filterButton(toActiveStarted.document, "Active").click();
+  await flush();
+  assert.equal(emptyText(toActiveStarted.document), null);
+  assert.deepEqual(titles(toActiveStarted.document), ["Done one"]);
+});
+
+test("empty case 10: toggling the last matching item out of Active or Done shows that tab's message", async () => {
+  const active = setup({ todos: [{ id: 1, title: "Only active", done: false }] });
+  const activeStarted = await active.start();
+  filterButton(activeStarted.document, "Active").click();
+  await flush();
+  rowFor(activeStarted.document, "Only active").querySelector(".toggle").click();
+  await flush();
+  assert.deepEqual(titles(activeStarted.document), []);
+  assert.equal(emptyText(activeStarted.document), "No active to-dos");
+
+  const done = setup({ todos: [{ id: 1, title: "Only done", done: true }] });
+  const doneStarted = await done.start();
+  filterButton(doneStarted.document, "Done").click();
+  await flush();
+  rowFor(doneStarted.document, "Only done").querySelector(".toggle").click();
+  await flush();
+  assert.deepEqual(titles(doneStarted.document), []);
+  assert.equal(emptyText(doneStarted.document), "No done to-dos");
+});
+
+test("empty case 11: deleting the only or last matching item shows the active tab's message", async () => {
+  const all = setup({ todos: [{ id: 1, title: "Only todo", done: false }] });
+  const allStarted = await all.start();
+  rowFor(allStarted.document, "Only todo").querySelector(".delete").click();
+  await flush();
+  assert.deepEqual(titles(allStarted.document), []);
+  assert.equal(emptyText(allStarted.document), "No to-dos yet");
+
+  const active = setup({
+    todos: [
+      { id: 1, title: "Keep done", done: true },
+      { id: 2, title: "Delete active", done: false },
+    ],
+  });
+  const activeStarted = await active.start();
+  filterButton(activeStarted.document, "Active").click();
+  await flush();
+  rowFor(activeStarted.document, "Delete active").querySelector(".delete").click();
+  await flush();
+  assert.deepEqual(titles(activeStarted.document), []);
+  assert.equal(emptyText(activeStarted.document), "No active to-dos");
+
+  const done = setup({
+    todos: [
+      { id: 1, title: "Keep active", done: false },
+      { id: 2, title: "Delete done", done: true },
+    ],
+  });
+  const doneStarted = await done.start();
+  filterButton(doneStarted.document, "Done").click();
+  await flush();
+  rowFor(doneStarted.document, "Delete done").querySelector(".delete").click();
+  await flush();
+  assert.deepEqual(titles(doneStarted.document), []);
+  assert.equal(emptyText(doneStarted.document), "No done to-dos");
+});
+
+test("empty case 12: clearing done items shows the active tab's message", async () => {
+  const done = setup({ todos: [{ id: 1, title: "Only done", done: true }] });
+  const doneStarted = await done.start();
+  filterButton(doneStarted.document, "Done").click();
+  await flush();
+  clearDoneButton(doneStarted.document).click();
+  await flush();
+  assert.deepEqual(titles(doneStarted.document), []);
+  assert.equal(emptyText(doneStarted.document), "No done to-dos");
+
+  const all = setup({ todos: [{ id: 1, title: "Only done", done: true }] });
+  const allStarted = await all.start();
+  clearDoneButton(allStarted.document).click();
+  await flush();
+  assert.deepEqual(titles(allStarted.document), []);
+  assert.equal(emptyText(allStarted.document), "No to-dos yet");
+});
+
+test("empty case 13: a failed initial load shows the error and still renders the empty state", async () => {
+  const failed = setup({
+    todos: [],
+    handler: async ({ url, method }) => {
+      if (url === "/api/todos" && method === "GET") {
+        return response(500, { detail: "Could not load to-dos." });
+      }
+      return null;
+    },
+  });
+  const failedStarted = await failed.start();
+  const error = failedStarted.document.querySelector(".error");
+  assert.equal(error.hidden, false);
+  assert.equal(error.textContent, "Could not load to-dos.");
+  assert.equal(emptyText(failedStarted.document), "No to-dos yet");
+  assert.deepEqual(titles(failedStarted.document), []);
+
+  const offline = setup({
+    todos: [],
+    handler: async ({ url, method }) => {
+      if (url === "/api/todos" && method === "GET") {
+        throw new Error("Network down");
+      }
+      return null;
+    },
+  });
+  const offlineStarted = await offline.start();
+  const offlineError = offlineStarted.document.querySelector(".error");
+  assert.equal(offlineError.hidden, false);
+  assert.equal(offlineError.textContent, "Network down");
+  assert.equal(emptyText(offlineStarted.document), "No to-dos yet");
+  assert.deepEqual(titles(offlineStarted.document), []);
 });
