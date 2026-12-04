@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tasks 015: Reorder to-dos by dragging</title>
+  <meta name="makase-status" content="Proposed">
+  <meta name="makase-type" content="code">
+  <meta name="makase-id" content="015">
+  <meta name="makase-depends-on" content="">
+  <meta name="makase-merge" content="ask">
+  <link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+<main class="doc">
+
+  <h1>Tasks 015: Reorder to-dos by dragging</h1>
+  <p class="subtitle">A full-list order endpoint on the server, and a handle-only drag in the All view that keeps the new sequence across a reload.</p>
+
+  <dl class="meta">
+    <dt>Status</dt><dd><span class="badge proposed">Proposed</span></dd>
+    <dt>Type</dt><dd>code</dd>
+    <dt>Spec</dt><dd><a href="spec.html">Reorder to-dos by dragging</a></dd>
+    <dt>Depends on</dt><dd>&mdash;</dd>
+    <dt>Merge</dt><dd>needs your approval</dd>
+  </dl>
+
+  <h2>How this is checked</h2>
+  <p>
+    The project's test command is <code>uv run pytest</code>; the environment is already
+    installed in this checkout, so no task runs <code>uv sync</code> or creates a virtualenv.
+    The two halves are run on their own as <code>uv run pytest tests/test_api.py -q</code> and
+    <code>uv run pytest tests/test_frontend.py -q</code> (which shells out to
+    <code>node --test test/app.test.mjs</code> under jsdom), and the built-bundle check is
+    <code>uv run pytest tests/test_main.py -q</code> (which runs <code>npm run build</code>
+    first). <code>ruff</code> and <code>mypy</code> are not configured in
+    <code>pyproject.toml</code>, so they are not part of any check. The pod has no browser;
+    the only visual comparison is the operator's by-hand check on the preview at the merge
+    gate.
+  </p>
+
+  <table class="groups">
+    <tr><td>A</td><td>Add the order endpoint and its API tests</td></tr>
+    <tr><td>B</td><td>Add the drag handle, drag-and-drop wiring, styles and rebuilt bundle</td></tr>
+  </table>
+
+  <ol class="tasks">
+    <li data-group="A">☐ <strong>A1. Order-endpoint API tests.</strong> Add tests to <code>tests/test_api.py</code> beside the existing cases (using the autouse <code>fresh_list</code> fixture and the <code>snapshot()</code> helper) for spec cases 1&ndash;6: a valid permutation of the live IDs returns <code>200</code> with <code>TodoListOut</code> in the new order and a following <code>GET /api/todos</code> matches it; <code>{"ids": []}</code> on an emptied list returns exactly <code>{"todos": [], "remaining": 0}</code>; the current order is an idempotent <code>200</code>; a missing ID, an unknown ID, a deleted ID and duplicate IDs each answer <code>422</code> with <code>snapshot()</code> unchanged; a missing <code>ids</code> field, non-integer elements (<code>"1"</code>, <code>1.5</code>, <code>true</code>) and unparseable JSON each answer <code>422</code> with the list unchanged; and after a reorder a new <code>POST</code> appends at the end, a <code>PATCH</code> of <code>title</code> or <code>done</code> keeps the item at its reordered index, and deleting one item and clearing done preserve the relative order of what remains. Verify with <code>uv run pytest tests/test_api.py -q</code>: the new cases fail because <code>PUT /api/todos/order</code> is not registered yet, and every existing case still passes.</li>
+    <li data-group="A">☐ <strong>A2. The order endpoint.</strong> In <code>app/main.py</code> add <code>TodoOrderIn</code> with <code>ids: list[StrictInt]</code> (importing <code>StrictInt</code> from <code>pydantic</code>) beside <code>TodoPatch</code>, and <code>PUT /api/todos/order</code> (<code>api_reorder</code>, <code>response_model=TodoListOut</code>) after <code>api_update</code> and before the <code>DELETE</code> routes; check length, duplicate count and set equality against the live IDs and raise <code>HTTPException(status_code=422, detail="The order must list every to-do id exactly once.")</code> before any write; permute in place with <code>todos[:] = [by_id[todo_id] for todo_id in body.ids]</code> so the list object, the <code>Todo</code> instances, the IDs and <code>next_id</code> are untouched; return <code>api_list()</code>. Leave <code>STARTERS</code>, <code>reset</code>, <code>find</code>, <code>add</code>, <code>TodoIn</code>, <code>TodoPatch</code> and every existing route unchanged. Verify with <code>uv run pytest tests/test_api.py -q</code>: all cases pass, including the six new ones.</li>
+    <li data-group="B">☐ <strong>B3. Drag-and-drop jsdom tests.</strong> In <code>frontend/test/app.test.mjs</code> teach the fake <code>fetch</code> in <code>setup()</code> to answer <code>PUT /api/todos/order</code> (reorder <code>state</code> to <code>body.ids</code> and return <code>{ todos: state, remaining }</code>), and add tests for spec cases 7&ndash;12: a handle drag from one row to another produces the new <code>titles(document)</code> order and exactly one PUT whose body is the full new ID list, and a second <code>setup</code> started on the reordered <code>state</code> shows the new order after a reload; dropping a row on its own position sends no PUT; clicking <code>.handle</code> sends no <code>PATCH</code> while a row click outside the handle still toggles; in <code>Active</code> and <code>Done</code> the handle reports <code>draggable === false</code> and dispatched drag and drop events neither reorder nor send a PUT; an editing row's handle is not draggable; and a failed PUT (a <code>500</code> with a <code>detail</code>, and a thrown network error) restores the previous <code>titles(document)</code> and shows the detail or <code>Could not reorder the to-dos.</code> in <code>.error</code>. Build drag events with <code>new window.Event("dragstart", { bubbles: true })</code> (likewise <code>dragover</code>, <code>dragleave</code>, <code>drop</code>, <code>dragend</code>) plus a hand-assigned <code>dataTransfer</code> stub, because jsdom has no <code>DragEvent</code>. Verify with <code>uv run pytest tests/test_frontend.py -q</code>: the new cases fail because no <code>.handle</code> is rendered yet, and every existing case still passes.</li>
+    <li data-group="B">☐ <strong>B4. The handle and the drag wiring.</strong> In <code>createApp</code> in <code>frontend/src/app.js</code> add <code>draggedId</code> and a <code>renderHandle(todo)</code> helper that builds <code>span.handle</code> with <code>⋮⋮</code>, <code>aria-hidden="true"</code>, no <code>tabindex</code>, and <code>draggable</code> plus the <code>disabled</code> class set only when <code>filter === "all"</code> and <code>editingId !== todo.id</code>; prepend the handle to every normal row before <code>button.toggle</code>, and prepend a disabled handle to an editing row before its <code>form.edit</code>; bind <code>dragstart</code> (record <code>draggedId</code>, write it to <code>dataTransfer</code> when present, add <code>dragging</code> to the row) and <code>dragend</code> (cleanup) on the handle, and <code>dragover</code> (<code>preventDefault()</code> only while a drag is active, add <code>drag-over</code>), <code>dragleave</code> (remove it) and <code>drop</code> (clear drag classes, call <code>reorderTodo</code>) on eligible rows only; add <code>.handle</code> to the row click exclusion beside <code>.toggle, .edit, .delete</code>; and add <code>reorderTodo(sourceId, targetId)</code> that returns without a request when either ID is missing or they are equal, saves the old array, renders the optimistic order with the source inserted at the target's original index, sends <code>PUT /api/todos/order</code> with <code>{"ids": next.map((todo) =&gt; todo.id)}</code>, adopts the response's <code>todos</code>, and on an error response or network failure restores and renders the saved array and shows the detail or <code>Could not reorder the to-dos.</code> in <code>.error</code>. Keep the <code>createApp({ document, fetch })</code> signature, the <code>{ start() }</code> return shape, and the add, toggle, inline edit, delete, clear-done, filter, empty-state and text-selection behaviour unchanged. Verify with <code>uv run pytest tests/test_frontend.py -q</code>: every jsdom case passes, old and new.</li>
+    <li data-group="B">☐ <strong>B5. Handle and drag styles.</strong> Add only the new rules to <code>frontend/src/style.css</code>: <code>.handle</code> (<code>color: #a1a1aa</code>; <code>font-size: 12px</code>; <code>line-height: 1</code>; <code>letter-spacing: -1px</code>; <code>cursor: grab</code>; <code>user-select: none</code>; <code>flex-shrink: 0</code>), <code>li.dragging</code> (<code>background: #fafafa</code>; <code>border: 1px solid #d4d4d8</code>; <code>border-radius: 5px</code>; <code>box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08)</code>), <code>li.dragging .handle</code> (<code>color: #52525b</code>; <code>cursor: grabbing</code>), <code>.handle.disabled</code> (<code>color: #d4d4d8</code>; <code>cursor: default</code>) and <code>li.drag-over</code> (<code>background: #f4f4f5</code>), leaving the existing row, filter bar, <code>.toggle</code>, <code>.edit</code>, <code>.delete</code>, <code>.error</code>, <code>.empty</code> and form rules untouched. Verify with <code>uv run pytest tests/test_frontend.py -q</code>: every jsdom case still passes (jsdom does not load the stylesheet, so this proves no behavioural regression; the visual match is the operator's by-hand check).</li>
+    <li data-group="B">☐ <strong>B6. Rebuild the bundle.</strong> Run <code>npm run build</code> in <code>frontend/</code> so <code>frontend/dist/</code> carries the new JS and CSS (it stays gitignored and uncommitted), then verify serving with <code>uv run pytest tests/test_main.py -q</code>: the build exits 0, <code>GET /</code> returns the built index with status <code>200</code>, every asset it names answers <code>200</code> with a non-empty body, and the old form routes still answer <code>404</code> or <code>405</code>.</li>
+  </ol>
+
+  <h2>Explicitly deferred</h2>
+  <ul>
+    <li>Order surviving a server restart: the spec keeps the backend in memory, so the order lives only as long as the running server; a database or file store was not asked for.</li>
+    <li>Keyboard-only reordering shortcuts: out of scope in the spec; the handle is decorative and <code>aria-hidden</code>, with the checkbox remaining the row's only focusable toggle, so no dead tab stop is added.</li>
+    <li>Multi-row selection dragging: out of scope in the spec; one row moves per drag.</li>
+    <li>Pointer-half before/after insertion precision: the design inserts at the target's original index instead, because it needs no geometry jsdom cannot provide and still moves the row on every drop onto a different row.</li>
+    <li>Relative <code>before</code>/<code>after</code> move commands on the API: the design chose the full ID permutation, which is idempotent and maps directly to the DOM order.</li>
+    <li>Answering <code>404</code> for an unknown ID on the order endpoint: the design chose <code>422</code>, because the request is invalid as a whole rather than a missing resource.</li>
+    <li>Hiding the handle in <code>Active</code>, <code>Done</code> and while a row is editing: the design keeps it visible and disabled so the row layout does not jump and the unavailable action stays legible.</li>
+    <li>Restyling existing rows, padding, typography, filter bar, toggle, actions or error banner to match the look's pixels: the spec says those existing styles stay unchanged; only the handle and drag rules are added.</li>
+    <li>A focusable drag control with a <code>role</code> and keyboard handlers: rejected in the design, because it would widen scope into the excluded keyboard reordering.</li>
+    <li>A Playwright or Selenium browser test: the pod has no browser and none can be installed; all automated checks run through <code>TestClient</code> or jsdom.</li>
+    <li>The by-hand visual check of the left-hand handle, the lifted dragged row, the disabled handles and the disabled editing handle: checked by the operator on the preview at the merge gate, never as a task.</li>
+    <li><code>ruff</code> and <code>mypy --strict</code>: neither is configured in this project, so no task runs them.</li>
+    <li>A final task that runs the whole suite: each task runs the tests its change touches, and makase's verify phase runs the full battery after the last group.</li>
+  </ul>
+
+</main>
+<footer class="doc-footer">
+  makase · spec-driven development · <a href="../000-vision.html">vision</a> · <a href="spec.html">spec</a>
+</footer>
+</body>
+</html>
