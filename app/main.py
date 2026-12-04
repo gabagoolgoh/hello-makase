@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, StrictInt, field_validator
 
 app = FastAPI(title="makase-todo")
 
@@ -107,6 +107,12 @@ class TodoPatch(BaseModel):
         return cleaned
 
 
+class TodoOrderIn(BaseModel):
+    """The complete new order, naming every live to-do id exactly once."""
+
+    ids: list[StrictInt]
+
+
 def find(todo_id: int) -> Todo:
     """The to-do with that id, or a JSON 404 when it is not on the list."""
     todo = next((one for one in todos if one.id == todo_id), None)
@@ -141,6 +147,27 @@ def api_update(todo_id: int, body: TodoPatch) -> TodoOut:
     if body.done is not None:
         todo.done = body.done
     return TodoOut(id=todo.id, title=todo.title, done=todo.done)
+
+
+@app.put("/api/todos/order", response_model=TodoListOut)
+def api_reorder(body: TodoOrderIn) -> TodoListOut:
+    """Move the live list into the complete order the body names, answering 200.
+
+    A missing, duplicate, or unknown id is a JSON 422 that leaves the list unchanged.
+    """
+    current_ids = [todo.id for todo in todos]
+    if (
+        len(body.ids) != len(current_ids)
+        or len(set(body.ids)) != len(body.ids)
+        or set(body.ids) != set(current_ids)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="The order must list every to-do id exactly once.",
+        )
+    by_id = {todo.id: todo for todo in todos}
+    todos[:] = [by_id[todo_id] for todo_id in body.ids]
+    return api_list()
 
 
 @app.delete("/api/todos/done", status_code=204)

@@ -291,3 +291,122 @@ def test_a_todo_added_after_clearing_never_reuses_a_cleared_id() -> None:
     created = client.post("/api/todos", json={"title": "Fresh start"}).json()
 
     assert created["id"] not in cleared
+
+
+def test_reordering_with_a_valid_permutation() -> None:
+    """Case 1: a full permutation answers 200 in the new order and a GET agrees."""
+    ids = [todo.id for todo in main.todos]
+    new_order = list(reversed(ids))
+
+    response = client.put("/api/todos/order", json={"ids": new_order})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [todo["id"] for todo in body["todos"]] == new_order
+    assert body["remaining"] == 4
+    assert [todo["id"] for todo in listed()["todos"]] == new_order
+    assert [todo.id for todo in main.todos] == new_order
+
+
+def test_reordering_an_empty_list() -> None:
+    """Case 2: an empty list accepts an empty order and stays empty."""
+    main.todos.clear()
+
+    response = client.put("/api/todos/order", json={"ids": []})
+
+    assert response.status_code == 200
+    assert response.json() == {"todos": [], "remaining": 0}
+    assert listed() == {"todos": [], "remaining": 0}
+
+
+def test_reordering_to_the_current_order_is_idempotent() -> None:
+    """Case 3: sending the current order is a 200 no-op."""
+    before = snapshot()
+    ids = [todo.id for todo in main.todos]
+
+    response = client.put("/api/todos/order", json={"ids": ids})
+
+    assert response.status_code == 200
+    assert [todo["id"] for todo in response.json()["todos"]] == ids
+    assert snapshot() == before
+
+
+def test_reordering_refuses_missing_unknown_deleted_and_duplicate_ids() -> None:
+    """Case 4: a bad permutation is 422 and leaves the live order unchanged."""
+    before = snapshot()
+    ids = [todo.id for todo in main.todos]
+    unknown = max(ids) + 1
+
+    bad_orders = (
+        ids[:-1],
+        ids[:-1] + [unknown],
+        ids[:-1] + [ids[0]],
+    )
+    for order in bad_orders:
+        response = client.put("/api/todos/order", json={"ids": order})
+
+        assert response.status_code == 422
+        assert "detail" in response.json()
+        assert snapshot() == before
+
+    deleted_id = ids[0]
+    assert client.delete(f"/api/todos/{deleted_id}").status_code == 204
+    after_delete = snapshot()
+
+    deleted = client.put("/api/todos/order", json={"ids": ids})
+
+    assert deleted.status_code == 422
+    assert "detail" in deleted.json()
+    assert snapshot() == after_delete
+
+
+def test_reordering_refuses_malformed_bodies() -> None:
+    """Case 5: a missing ids field, non-integers and bad JSON are 422 and change nothing."""
+    before = snapshot()
+    ids = [todo.id for todo in main.todos]
+
+    malformed = (
+        client.put("/api/todos/order", json={"not_ids": ids}),
+        client.put("/api/todos/order", json={"ids": [str(todo_id) for todo_id in ids]}),
+        client.put("/api/todos/order", json={"ids": [1.5] * len(ids)}),
+        client.put("/api/todos/order", json={"ids": [True] * len(ids)}),
+        client.put(
+            "/api/todos/order",
+            content=b"{not json",
+            headers={"content-type": "application/json"},
+        ),
+    )
+
+    for response in malformed:
+        assert response.status_code == 422
+        assert "detail" in response.json()
+        assert snapshot() == before
+
+
+def test_reordering_survives_add_patch_delete_and_clear_done() -> None:
+    """Case 6: later mutations keep the reordered sequence and append new items last."""
+    reordered = list(reversed([todo.id for todo in main.todos]))
+    assert client.put("/api/todos/order", json={"ids": reordered}).status_code == 200
+
+    created = client.post("/api/todos", json={"title": "After the reorder"}).json()
+    assert [todo["id"] for todo in listed()["todos"]] == reordered + [created["id"]]
+
+    patched_id = reordered[2]
+    patched_index = reordered.index(patched_id)
+    title = client.patch(f"/api/todos/{patched_id}", json={"title": "Renamed"})
+    done = client.patch(f"/api/todos/{patched_id}", json={"done": True})
+
+    assert title.status_code == 200
+    assert done.status_code == 200
+    after_patches = [todo["id"] for todo in listed()["todos"]]
+    assert after_patches.index(patched_id) == patched_index
+
+    deleted_id = reordered[1]
+    assert client.delete(f"/api/todos/{deleted_id}").status_code == 204
+    after_delete = [todo["id"] for todo in listed()["todos"]]
+    assert after_delete == [todo_id for todo_id in after_patches if todo_id != deleted_id]
+
+    done_ids = {todo.id for todo in main.todos if todo.done}
+    expected = [todo_id for todo_id in after_delete if todo_id not in done_ids]
+    assert client.delete("/api/todos/done").status_code == 204
+    assert [todo["id"] for todo in listed()["todos"]] == expected
