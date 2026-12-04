@@ -11,6 +11,8 @@ export function createApp({
   let todos = [];
   let editingId = null;
   let filter = "all";
+  let dragId = null;
+  let reordering = false;
 
   root.innerHTML = `
     <div class="head">
@@ -120,6 +122,7 @@ export function createApp({
   }
 
   function render() {
+    dragId = null;
     const left = todos.filter((todo) => !todo.done).length;
     remaining.textContent = left === 0 ? "Nothing left" : `${left} left`;
     for (const button of filterButtons) {
@@ -133,6 +136,23 @@ export function createApp({
     renderEmptyState(visible.length === 0);
   }
 
+  function renderHandle(todo) {
+    const handle = doc.createElement("span");
+    handle.className = "handle";
+    handle.textContent = "⋮⋮";
+    handle.setAttribute("aria-hidden", "true");
+
+    const enabled = filter === "all" && editingId !== todo.id;
+    handle.setAttribute("draggable", enabled ? "true" : "false");
+    if (enabled) {
+      handle.addEventListener("dragstart", (event) => startDrag(event, todo));
+      handle.addEventListener("dragend", () => endDrag());
+    } else {
+      handle.classList.add("disabled");
+    }
+    return handle;
+  }
+
   function renderRow(todo) {
     const row = doc.createElement("li");
     row.className = todo.done ? "todo done" : "todo";
@@ -140,7 +160,7 @@ export function createApp({
 
     if (editingId === todo.id) {
       row.classList.add("editing");
-      row.append(renderEditor(todo));
+      row.append(renderHandle(todo), renderEditor(todo));
       return row;
     }
 
@@ -184,10 +204,16 @@ export function createApp({
       void deleteTodo(todo);
     });
 
-    row.append(toggle, title, edit, remove);
+    row.append(renderHandle(todo), toggle, title, edit, remove);
+
+    if (filter === "all") {
+      row.addEventListener("dragover", (event) => dragOver(event, todo));
+      row.addEventListener("dragleave", (event) => dragLeave(event, row));
+      row.addEventListener("drop", (event) => dropOn(event, todo));
+    }
 
     row.addEventListener("click", (event) => {
-      if (event.target.closest?.(".toggle, .edit, .delete")) return;
+      if (event.target.closest?.(".toggle, .edit, .delete, .handle")) return;
 
       const selection = doc.getSelection?.();
       if (
@@ -204,6 +230,95 @@ export function createApp({
     });
 
     return row;
+  }
+
+  function startDrag(event, todo) {
+    if (reordering || filter !== "all" || editingId === todo.id) {
+      event.preventDefault();
+      return;
+    }
+    dragId = todo.id;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", String(todo.id));
+    }
+    list.querySelector(`li[data-id="${todo.id}"]`)?.classList.add("dragging");
+  }
+
+  function dragOver(event, todo) {
+    if (dragId === null || reordering || dragId === todo.id) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    for (const row of list.querySelectorAll("li.drag-over")) {
+      if (row.dataset.id !== String(todo.id)) row.classList.remove("drag-over");
+    }
+    list.querySelector(`li[data-id="${todo.id}"]`)?.classList.add("drag-over");
+  }
+
+  function dragLeave(event, row) {
+    if (event.relatedTarget && row.contains(event.relatedTarget)) return;
+    row.classList.remove("drag-over");
+  }
+
+  function dropOn(event, todo) {
+    event.preventDefault();
+    if (dragId === null || reordering) return;
+
+    const from = todos.findIndex((one) => one.id === dragId);
+    const to = todos.findIndex((one) => one.id === todo.id);
+    if (from === -1 || to === -1 || from === to) {
+      endDrag();
+      return;
+    }
+
+    const previousOrder = todos.map((one) => one.id);
+    const next = todos.slice();
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    const ids = next.map((one) => one.id);
+
+    clearError();
+    todos = next;
+    reordering = true;
+    render();
+    void saveOrder(previousOrder, ids);
+  }
+
+  function endDrag() {
+    dragId = null;
+    for (const row of list.querySelectorAll("li")) {
+      row.classList.remove("dragging", "drag-over");
+    }
+  }
+
+  async function saveOrder(previousOrder, ids) {
+    try {
+      await request(
+        "/api/todos/order",
+        jsonOptions("PUT", { ids }),
+        "Could not reorder the to-dos.",
+      );
+    } catch (failure) {
+      restoreOrder(previousOrder);
+      showError(errorMessage("Could not reorder the to-dos.", failure));
+      render();
+    } finally {
+      reordering = false;
+    }
+  }
+
+  function restoreOrder(ids) {
+    const byId = new Map(todos.map((todo) => [todo.id, todo]));
+    const restored = [];
+    for (const id of ids) {
+      const todo = byId.get(id);
+      if (todo) {
+        restored.push(todo);
+        byId.delete(id);
+      }
+    }
+    for (const todo of byId.values()) restored.push(todo);
+    todos = restored;
   }
 
   function cancelEdit() {

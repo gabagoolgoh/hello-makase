@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tasks 015: Reorder to-dos by dragging</title>
+  <meta name="makase-status" content="Complete">
+  <meta name="makase-type" content="code">
+  <meta name="makase-id" content="015">
+  <meta name="makase-depends-on" content="">
+  <meta name="makase-merge" content="ask">
+  <link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+<main class="doc">
+
+  <h1>Tasks 015: Reorder to-dos by dragging</h1>
+  <p class="subtitle">A full-permutation order endpoint, a native drag handle on every row, and optimistic rollback when the save fails.</p>
+
+  <dl class="meta">
+    <dt>Status</dt><dd><span class="badge complete">Complete</span></dd>
+    <dt>Type</dt><dd>code</dd>
+    <dt>Spec</dt><dd><a href="spec.html">Reorder to-dos by dragging</a></dd>
+    <dt>Design</dt><dd><a href="design.html">Design 015</a></dd>
+    <dt>Created</dt><dd>2026-12-04</dd>
+    <dt>Merge</dt><dd>needs your approval</dd>
+  </dl>
+
+  <h2>How to verify</h2>
+  <p>
+    The project's test command is <code>uv run pytest</code>. The environment is already installed; do not create a
+    virtualenv, run <code>uv sync</code>, or install dependencies. <code>ruff</code> and <code>mypy</code> are not
+    configured in <code>pyproject.toml</code>, so neither runs here. Each task names the narrower command that proves
+    its change: <code>uv run pytest tests/test_api.py -q</code> for the backend, and
+    <code>uv run pytest tests/test_frontend.py -q</code> for the jsdom suite, which runs
+    <code>node --test test/app.test.mjs</code> in <code>frontend/</code>. <code>tests/test_main.py</code> rebuilds
+    <code>frontend/dist/</code> before serving it. The visual comparison with <code>look.html</code> is deferred to
+    the operator on the preview, because the pod has no browser. No task adds a dependency; the dependency files stay
+    unchanged.
+  </p>
+
+  <h2>What this builds</h2>
+  <p>
+    A <code>PUT /api/todos/order</code> endpoint that accepts the full list of live ids as an exact permutation and
+    reorders the in-memory list, plus a left-hand drag handle in the <code>All</code> view that moves a row, saves the
+    new id sequence, and restores the previous order with an error message when the save fails. Reordering is disabled
+    in the <code>Active</code> and <code>Done</code> views and on a row whose inline editor is open.
+  </p>
+
+  <h2>What shipped</h2>
+  <p>To-dos can now be reordered by dragging a new <code>⋮⋮</code> handle on the left of each row in the <code>All</code> view, backed by a <code>PUT /api/todos/order</code> endpoint that stores the full id sequence in the existing in-memory list so the new order survives a page reload, with dragging disabled in <code>Active</code>/<code>Done</code> and on a row being edited, and a failed save rolling the rows back with the error banner.</p>
+
+  <table class="groups">
+    <tr><td>A</td><td>Add the order endpoint and its API tests</td></tr>
+    <tr><td>B</td><td>Wire handle-based drag reordering into the list and test it</td></tr>
+  </table>
+
+  <ol class="tasks">
+    <li data-group="A">☑ <strong>A1. Add the order body model and route.</strong> In <code>app/main.py</code>, import <code>StrictInt</code>, add <code>TodoOrderIn</code> with <code>ids: list[StrictInt]</code> and a <code>field_validator</code> that raises <code>ValueError</code> unless the ids are an exact permutation of the live ids, then add <code>PUT /api/todos/order</code> (<code>api_reorder</code>) before the <code>StaticFiles</code> mount that sorts the existing <code>todos</code> list in place with <code>order.get(todo.id, len(order))</code> and returns an inline <code>TodoListOut</code>; leave <code>STARTERS</code>, <code>reset</code>, <code>find</code>, <code>TodoIn</code>, <code>TodoPatch</code>, and every existing <code>/api/todos</code> route unchanged, and verify <code>uv run pytest tests/test_api.py -q</code> stays green.<br>✓ Ran <code>uv run pytest tests/test_api.py -q</code>: 24 passed (the pre-existing 18 plus the six new reorder cases). <code>StrictInt</code> and the permutation validator are in <code>TodoOrderIn</code>; <code>PUT /api/todos/order</code> sits before the <code>StaticFiles</code> mount and sorts <code>todos</code> in place with the unknown-id fallback. No existing route, model, or helper was changed.</li>
+    <li data-group="A">☑ <strong>A2. Test valid reordering.</strong> In <code>tests/test_api.py</code>, using the existing autouse <code>main.reset()</code> fixture and <code>snapshot()</code> helper, add cases that a full permutation answers <code>200</code> with the new <code>TodoListOut</code> and a following <code>GET</code> returns the same order, that <code>{"ids": []}</code> on an empty list answers <code>200</code> with exactly <code>{"todos": [], "remaining": 0}</code>, and that resending the current order is idempotent; verify <code>uv run pytest tests/test_api.py -q</code>.<br>✓ Ran <code>uv run pytest tests/test_api.py -q</code>: 24 passed. The three cases are <code>test_a_full_permutation_reorders_the_list</code> (case 1, checks ids, titles, done flags, <code>remaining</code>, and a following GET), <code>test_an_empty_order_on_an_empty_list_succeeds</code> (case 2, exact body), and <code>test_resending_the_current_order_is_idempotent</code> (case 3). All three failed with the endpoint temporarily removed and pass with it.</li>
+    <li data-group="A">☑ <strong>A3. Test refused orders and order preservation.</strong> In <code>tests/test_api.py</code>, add cases that a missing, unknown, deleted, or duplicate id; a missing or <code>null</code> <code>ids</code>; element values <code>"1"</code>, <code>1.0</code>, <code>true</code>, and <code>1.5</code>; and unparseable JSON each answer <code>422</code> with a <code>detail</code> and leave <code>snapshot()</code> unchanged, and that after a reorder a <code>POST</code> appends while <code>DELETE</code> by id, <code>DELETE /api/todos/done</code>, and title or done <code>PATCH</code> leave the item at its reordered index; verify <code>uv run pytest tests/test_api.py -q</code>.<br>✓ Ran <code>uv run pytest tests/test_api.py -q</code>: 24 passed. <code>test_an_order_that_is_not_a_full_permutation_is_refused</code> (case 4) covers missing, unknown, deleted, and duplicate ids and checks <code>snapshot()</code> after each refusal; <code>test_a_malformed_order_body_is_refused</code> (case 5) covers a missing field, <code>null</code>, <code>"1"</code>, <code>1.0</code>, <code>true</code>, <code>1.5</code>, and unparseable JSON; <code>test_an_order_survives_later_add_delete_and_patch</code> (case 6) covers append on add, relative order after delete by id and clear-done, and unchanged position after done and title PATCHes. All three failed with the endpoint temporarily removed and pass with it.</li>
+
+    <li data-group="B">☑ <strong>B4. Render the handle and its disabled states.</strong> In <code>frontend/src/app.js</code>, add <code>dragId</code> and <code>reordering</code> beside <code>editingId</code> and <code>filter</code>, add <code>renderHandle(todo)</code> producing a first-child <code>span.handle</code> with the <code>⋮⋮</code> glyph and <code>aria-hidden="true"</code>, set <code>draggable</code> to <code>"true"</code> only when <code>filter === "all"</code> and <code>editingId !== todo.id</code> and add the <code>disabled</code> class otherwise, append it before the toggle and before the editor in <code>renderRow</code>, include <code>.handle</code> in the row-click ignore selector, and reset <code>dragId = null</code> at the start of <code>render()</code>; verify <code>uv run pytest tests/test_frontend.py -q</code>.<br>✓ Ran <code>uv run pytest tests/test_frontend.py -q</code> and <code>node --test test/app.test.mjs</code>: 60 tests passed. Added <code>dragId</code> and <code>reordering</code>, <code>renderHandle(todo)</code> as the first child with the <code>⋮⋮</code> glyph and <code>aria-hidden="true"</code>, enabled only in <code>All</code> and not on the editing row, appended before the toggle and the editor, extended the click ignore selector with <code>.handle</code>, and reset <code>dragId = null</code> at the start of <code>render()</code>.</li>
+    <li data-group="B">☑ <strong>B5. Add the drag event flow and optimistic save.</strong> In <code>frontend/src/app.js</code>, add <code>startDrag</code>, <code>dragOver</code>, <code>dragLeave</code>, <code>dropOn</code>, <code>endDrag</code>, <code>saveOrder</code>, and <code>restoreOrder</code>; attach <code>dragstart</code>/<code>dragend</code> to enabled handles and <code>dragover</code>/<code>dragleave</code>/<code>drop</code> to non-editing rows only in the <code>All</code> view, use <code>text/plain</code> with <code>effectAllowed</code>/<code>dropEffect</code> <code>"move"</code> and <code>preventDefault()</code>, move the dragged id to the target's original index, clear the error, render the new order immediately, send <code>PUT /api/todos/order</code> with the full id list, ignore the success body, clear the drag state without a request when a drop is a no-op, restore by id order and show <code>"Could not reorder the to-dos."</code> with the server detail on failure, and block a second drag or drop while <code>reordering</code> is true; verify <code>uv run pytest tests/test_frontend.py -q</code>.<br>✓ Ran <code>uv run pytest tests/test_frontend.py -q</code> and <code>node --test test/app.test.mjs</code>: 60 passed, including the seven new drag cases. Added <code>startDrag</code>, <code>dragOver</code>, <code>dragLeave</code>, <code>dropOn</code>, <code>endDrag</code>, <code>saveOrder</code>, and <code>restoreOrder</code>; handles carry the drag listeners only when enabled, rows carry <code>dragover</code>/<code>dragleave</code>/<code>drop</code> only in <code>All</code>, drops use the target's original index, the optimistic render is followed by <code>PUT /api/todos/order</code>, no-op drops send nothing, failures restore by id order and show <code>"Could not reorder the to-dos."</code>, and <code>reordering</code> blocks a second drag or drop.</li>
+    <li data-group="B">☑ <strong>B6. Style the handle, dragging row, and drop target.</strong> In <code>frontend/src/style.css</code>, add only <code>.handle</code> (muted <code>#a1a1aa</code>, 12px, line-height 1, <code>-1px</code> letter-spacing, grab cursor, no text selection, no shrink), <code>.handle.disabled</code> (<code>#d4d4d8</code>, default cursor), <code>li.dragging</code> (<code>#fafafa</code>, <code>1px solid #d4d4d8</code>, 5px radius, soft shadow), <code>li.dragging .handle</code> (<code>#52525b</code>, grabbing cursor), and <code>li.drag-over</code> (<code>#fafafa</code>, inset <code>1px #d4d4d8</code> ring, 5px radius), leaving every existing rule untouched; verify <code>npm --prefix frontend run build</code> exits 0.<br>✓ Ran <code>npm --prefix frontend run build</code>: exit 0, producing <code>dist/assets/index-285mtGRi.css</code> and <code>dist/assets/index-RVU3HFQ1.js</code>. Added only <code>.handle</code>, <code>.handle.disabled</code>, <code>li.dragging</code>, <code>li.dragging .handle</code>, and <code>li.drag-over</code> with the look's token values; no existing rule changed.</li>
+    <li data-group="B">☑ <strong>B7. Test the All-view drag and click behaviour.</strong> In <code>frontend/test/app.test.mjs</code>, extend the <code>setup()</code> fake with a validating <code>PUT /api/todos/order</code> branch that reorders <code>state</code>, add a bubbling cancelable <code>Event</code> helper carrying a fake <code>dataTransfer</code> with <code>setData</code>, <code>getData</code>, <code>effectAllowed</code>, <code>dropEffect</code>, and <code>setDragImage</code>, and cover that every <code>All</code> row's first child is an enabled <code>span.handle</code>, that dragging a row by its handle and dropping it on another changes the DOM order and sends exactly one full-list <code>PUT</code> while a second app started from the fake's mutated state shows the same order, that dropping a row on itself sends no <code>PUT</code>, and that clicking the handle sends no <code>PATCH</code> while clicking the title still toggles; leave <code>tests/test_frontend.py</code> unchanged, and verify <code>uv run pytest tests/test_frontend.py -q</code>.<br>✓ Ran <code>uv run pytest tests/test_frontend.py -q</code> and <code>node --test test/app.test.mjs</code>: 60 tests passed. The <code>setup()</code> fake now validates and applies <code>PUT /api/todos/order</code>; a fake <code>dataTransfer</code> and bubbling cancelable <code>Event</code> helper drive the drags. New cases cover the first-child enabled handle in <code>All</code>, a handle drag changing DOM order and sending exactly one full-list PUT, a reload from the fake's mutated state, a no-op self-drop, and handle versus title clicks.</li>
+    <li data-group="B">☑ <strong>B8. Test disabled dragging and failed saves.</strong> In <code>frontend/test/app.test.mjs</code>, add cases that every handle in <code>Active</code> and <code>Done</code> has <code>draggable="false"</code> and the <code>disabled</code> class and that dispatching <code>dragstart</code>, <code>dragover</code>, and <code>drop</code> sends no <code>PUT</code> and leaves the order unchanged; that a row in inline edit has a disabled handle, sends no <code>PUT</code> from a drag, and keeps its editor open until save or cancel restores an enabled handle; and that a held <code>PUT</code> answering <code>500</code> or throwing a network error shows the new order immediately after the drop, then restores the previous order and shows the server detail or thrown message in <code>.error</code>, with no second <code>PUT</code> from a second drop while the first is pending; verify <code>uv run pytest tests/test_frontend.py -q</code>.<br>✓ Ran <code>uv run pytest tests/test_frontend.py -q</code> and <code>node --test test/app.test.mjs</code>: 60 tests passed. New cases cover disabled handles and no PUT in <code>Active</code>/<code>Done</code>, the editing row's disabled handle staying open with save and cancel restoring it, a held 500 and a held network failure showing the optimistic order first, then rolling back with the detail or thrown message, and no second PUT while the first is pending.</li>
+    <li data-group="B">☑ <strong>B9. Rebuild and check the served bundle.</strong> Run <code>npm --prefix frontend run build</code> so <code>frontend/dist/</code> carries the new JS and CSS, then verify <code>uv run pytest tests/test_main.py -q</code> passes and <code>GET /</code> serves the rebuilt index and its non-empty assets; <code>frontend/dist/</code> stays gitignored and is not committed.<br>✓ Ran <code>npm --prefix frontend run build</code> (exit 0) and <code>uv run pytest tests/test_main.py -q</code>: 3 passed. <code>GET /</code> served the rebuilt <code>frontend/dist/index.html</code> and its non-empty hashed assets; <code>frontend/dist/</code> remains gitignored and uncommitted.</li>
+  </ol>
+
+  <h2>Explicitly deferred</h2>
+  <ul>
+    <li><strong>The visual comparison with the picked look</strong> &mdash; handle colour and spacing, the raised dragging card, the flat drop ring, and dimmed handles are checked by hand on the preview at the merge gate; the pod has no browser.</li>
+    <li><strong>Touch-specific dragging, a pointer-event polyfill, and list autoscroll</strong> &mdash; the spec and design keep native desktop HTML5 drag and drop and leave touch and long-list scrolling out of scope.</li>
+    <li><strong>Keyboard-only reordering and a focusable handle</strong> &mdash; the spec excludes keyboard shortcuts, and the handle is deliberately <code>aria-hidden</code> rather than promising an operation it cannot perform.</li>
+    <li><strong>Multi-row selection dragging</strong> &mdash; the spec limits reordering to one row at a time.</li>
+    <li><strong>Persistence across server restarts, a database, and a <code>position</code> field</strong> &mdash; order lives only in the existing in-memory <code>todos</code> list, as the spec requires.</li>
+    <li><strong>A reorder alias or relative <code>before</code>/<code>after</code> moves</strong> &mdash; the approved design uses only the full-permutation <code>PUT /api/todos/order</code>.</li>
+    <li><strong>A drag library such as SortableJS or dnd-kit</strong> &mdash; rejected to keep the dependency-light front end and the jsdom suite unchanged.</li>
+    <li><strong>A list-level drop zone below the last row</strong> &mdash; dropping on the last row already reaches the end, so blank space outside every row is ignored.</li>
+    <li><strong>A pending or spinner row state while the order saves</strong> &mdash; the optimistic move is the chosen feedback, and the row is not given a new visual state.</li>
+    <li><strong>Queueing reorder requests, an <code>AbortController</code>, or sequence numbers</strong> &mdash; a single in-flight <code>reordering</code> guard covers the only interleaving this UI can produce.</li>
+    <li><strong>Copying the look's <code>5px 4px</code> row padding, its <code>nowrap</code>/ellipsis title, and a custom drag image</strong> &mdash; the build keeps the existing layout and title wrapping, and accepts the browser's default drag image.</li>
+    <li><strong>Re-fetching <code>GET /api/todos</code> after a failed reorder</strong> &mdash; rollback restores by id order so a toggle, edit, or delete that completed during the request is not undone.</li>
+    <li><strong>Extracting a shared <code>list_out()</code> helper or refactoring <code>api_list</code></strong> &mdash; the spec pins every existing route as unchanged, so the reorder handler builds its response inline.</li>
+  </ul>
+
+</main>
+<footer class="doc-footer">
+  makase · spec-driven development · <a href="../000-vision.html">vision</a>
+</footer>
+</body>
+</html>

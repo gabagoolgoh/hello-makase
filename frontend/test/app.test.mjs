@@ -52,6 +52,23 @@ function setup({ todos, handler } = {}) {
       };
       return response(201, created);
     }
+    if (url === "/api/todos/order" && method === "PUT") {
+      const ids = Array.isArray(body?.ids) ? body.ids : [];
+      const live = state.map((todo) => todo.id);
+      const valid =
+        ids.length === live.length &&
+        new Set(ids).size === ids.length &&
+        ids.every((id) => live.includes(id));
+      if (!valid) {
+        return response(422, { detail: "The order must list every to-do exactly once." });
+      }
+      const byId = new Map(state.map((todo) => [todo.id, todo]));
+      state.splice(0, state.length, ...ids.map((id) => byId.get(id)));
+      return response(200, {
+        todos: state,
+        remaining: state.filter((todo) => !todo.done).length,
+      });
+    }
     if (url === "/api/todos/done" && method === "DELETE") {
       for (let index = state.length - 1; index >= 0; index -= 1) {
         if (state[index].done) state.splice(index, 1);
@@ -126,6 +143,40 @@ function pressKey(input, key, init = {}) {
 function openEditor(document, id) {
   rowById(document, id).querySelector(".edit").click();
   return rowById(document, id).querySelector("form.edit");
+}
+
+function fakeDataTransfer() {
+  const data = new Map();
+  return {
+    effectAllowed: "all",
+    dropEffect: "none",
+    setData(type, value) {
+      data.set(type, String(value));
+    },
+    getData(type) {
+      return data.get(type) ?? "";
+    },
+    setDragImage() {},
+  };
+}
+
+function dragEvent(document, type, dataTransfer) {
+  const event = new document.defaultView.Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+  return event;
+}
+
+function dragRow(document, sourceId, targetId, dataTransfer = fakeDataTransfer()) {
+  const source = rowById(document, sourceId);
+  const target = rowById(document, targetId);
+  source.querySelector(".handle").dispatchEvent(dragEvent(document, "dragstart", dataTransfer));
+  target.dispatchEvent(dragEvent(document, "dragover", dataTransfer));
+  target.dispatchEvent(dragEvent(document, "drop", dataTransfer));
+  return dataTransfer;
+}
+
+function orderCalls(calls) {
+  return calls.filter((call) => call.method === "PUT" && call.url === "/api/todos/order");
 }
 
 test("case 4: startup lists every returned todo and the remaining count", async () => {
@@ -1438,4 +1489,221 @@ test("empty case 13: a failed initial load shows the error and still renders the
   assert.equal(offlineError.textContent, "Network down");
   assert.equal(emptyText(offlineStarted.document), "No to-dos yet");
   assert.deepEqual(titles(offlineStarted.document), []);
+});
+
+test("drag case 7: dragging by the handle moves a row, saves the full order, and survives a reload", async () => {
+  const env = setup({
+    todos: [
+      { id: 1, title: "Buy milk", done: true },
+      { id: 2, title: "Water the plants", done: false },
+      { id: 3, title: "Call the dentist", done: false },
+    ],
+  });
+  const { document, calls, state } = await env.start();
+
+  for (const row of rows(document)) {
+    const handle = row.firstElementChild;
+    assert.equal(handle.className, "handle", "every All row starts with the handle");
+    assert.equal(handle.textContent, "⋮⋮");
+    assert.equal(handle.getAttribute("draggable"), "true");
+    assert.ok(!handle.classList.contains("disabled"));
+    assert.equal(handle.getAttribute("aria-hidden"), "true");
+  }
+
+  dragRow(document, 1, 3);
+  await flush();
+
+  assert.deepEqual(titles(document), ["Water the plants", "Call the dentist", "Buy milk"]);
+  const puts = orderCalls(calls);
+  assert.equal(puts.length, 1, "a drop should send exactly one order request");
+  assert.deepEqual(puts[0].body, { ids: [2, 3, 1] });
+  assert.deepEqual(
+    state.map((todo) => todo.id),
+    [2, 3, 1],
+  );
+
+  const reloaded = await setup({ todos: state }).start();
+  assert.deepEqual(titles(reloaded.document), [
+    "Water the plants",
+    "Call the dentist",
+    "Buy milk",
+  ]);
+});
+
+test("drag case 8: clicking the handle sends no PATCH while clicking the title still toggles", async () => {
+  const env = setup({
+    todos: [
+      { id: 1, title: "Buy milk", done: true },
+      { id: 2, title: "Water the plants", done: false },
+    ],
+  });
+  const { document, calls } = await env.start();
+
+  rowById(document, 2).querySelector(".handle").click();
+  await flush();
+
+  assert.equal(calls.filter((call) => call.method === "PATCH").length, 0);
+  assert.ok(!rowById(document, 2).classList.contains("done"));
+
+  rowById(document, 2).querySelector(".title").click();
+  await flush();
+
+  const patches = calls.filter((call) => call.method === "PATCH");
+  assert.equal(patches.length, 1);
+  assert.deepEqual(patches[0].body, { done: true });
+  assert.ok(rowById(document, 2).classList.contains("done"));
+});
+
+test("drag case 9: dropping a row on itself sends no order request", async () => {
+  const env = setup({
+    todos: [
+      { id: 1, title: "Buy milk", done: true },
+      { id: 2, title: "Water the plants", done: false },
+      { id: 3, title: "Call the dentist", done: false },
+    ],
+  });
+  const { document, calls } = await env.start();
+  const before = titles(document);
+
+  dragRow(document, 2, 2);
+  await flush();
+
+  assert.equal(orderCalls(calls).length, 0);
+  assert.deepEqual(titles(document), before);
+});
+
+test("drag case 10: Active and Done disable every handle and send no order request", async () => {
+  for (const [label, sourceId, targetId] of [
+    ["Active", 3, 4],
+    ["Done", 1, 2],
+  ]) {
+    const env = setup({
+      todos: [
+        { id: 1, title: "Done one", done: true },
+        { id: 2, title: "Done two", done: true },
+        { id: 3, title: "Open one", done: false },
+        { id: 4, title: "Open two", done: false },
+      ],
+    });
+    const { document, calls } = await env.start();
+    filterButton(document, label).click();
+    await flush();
+    const before = titles(document);
+
+    for (const row of rows(document)) {
+      const handle = row.firstElementChild;
+      assert.equal(handle.getAttribute("draggable"), "false");
+      assert.ok(handle.classList.contains("disabled"));
+    }
+
+    dragRow(document, sourceId, targetId);
+    await flush();
+
+    assert.equal(orderCalls(calls).length, 0);
+    assert.deepEqual(titles(document), before);
+  }
+});
+
+test("drag case 11: an editing row's handle is disabled and dragging it keeps the editor open", async () => {
+  const env = setup({
+    todos: [
+      { id: 1, title: "Buy milk", done: false },
+      { id: 2, title: "Water the plants", done: false },
+    ],
+  });
+  const { document, calls } = await env.start();
+  const form = openEditor(document, 1);
+  const handle = rowById(document, 1).querySelector(".handle");
+  assert.equal(handle.getAttribute("draggable"), "false");
+  assert.ok(handle.classList.contains("disabled"));
+
+  dragRow(document, 1, 2);
+  await flush();
+
+  assert.equal(orderCalls(calls).length, 0);
+  assert.equal(rowById(document, 1).querySelector("form.edit"), form);
+
+  form.querySelector(".cancel").click();
+  await flush();
+  assert.equal(rowById(document, 1).querySelector(".handle").getAttribute("draggable"), "true");
+  assert.ok(!rowById(document, 1).querySelector(".handle").classList.contains("disabled"));
+
+  const saved = openEditor(document, 1);
+  saved.querySelector('input[name="title"]').value = "Oat milk";
+  submit(saved);
+  await flush();
+  assert.equal(rowById(document, 1).querySelector(".handle").getAttribute("draggable"), "true");
+});
+
+test("drag case 12: a failed save shows the new order at once, then restores it and shows the detail", async () => {
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const env = setup({
+    todos: [
+      { id: 1, title: "Buy milk", done: true },
+      { id: 2, title: "Water the plants", done: false },
+      { id: 3, title: "Call the dentist", done: false },
+    ],
+    handler: async ({ url, method }) => {
+      if (url === "/api/todos/order" && method === "PUT") {
+        await held;
+        return response(500, { detail: "Could not save the order." });
+      }
+      return null;
+    },
+  });
+  const { document, calls } = await env.start();
+  const before = titles(document);
+
+  dragRow(document, 1, 3);
+  assert.deepEqual(titles(document), ["Water the plants", "Call the dentist", "Buy milk"]);
+  assert.equal(document.querySelector(".error").hidden, true);
+
+  dragRow(document, 2, 1);
+  assert.equal(orderCalls(calls).length, 1, "a second drop while saving should send nothing");
+
+  release();
+  await flush();
+
+  assert.deepEqual(titles(document), before);
+  const error = document.querySelector(".error");
+  assert.equal(error.hidden, false);
+  assert.equal(error.textContent, "Could not save the order.");
+  assert.equal(orderCalls(calls).length, 1);
+});
+
+test("drag case 12: a network failure also rolls back the order and shows the message", async () => {
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const env = setup({
+    todos: [
+      { id: 1, title: "Buy milk", done: true },
+      { id: 2, title: "Water the plants", done: false },
+      { id: 3, title: "Call the dentist", done: false },
+    ],
+    handler: async ({ url, method }) => {
+      if (url === "/api/todos/order" && method === "PUT") {
+        await held;
+        throw new Error("Network down");
+      }
+      return null;
+    },
+  });
+  const { document } = await env.start();
+  const before = titles(document);
+
+  dragRow(document, 1, 3);
+  assert.deepEqual(titles(document), ["Water the plants", "Call the dentist", "Buy milk"]);
+
+  release();
+  await flush();
+
+  assert.deepEqual(titles(document), before);
+  const error = document.querySelector(".error");
+  assert.equal(error.hidden, false);
+  assert.equal(error.textContent, "Network down");
 });
