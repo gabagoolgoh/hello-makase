@@ -58,6 +58,14 @@ function setup({ todos, handler } = {}) {
       }
       return response(204, null);
     }
+    if (url === "/api/todos/order" && method === "PUT") {
+      const ordered = body.ids.map((id) => state.find((todo) => todo.id === id));
+      state.splice(0, state.length, ...ordered);
+      return response(200, {
+        todos: state,
+        remaining: state.filter((todo) => !todo.done).length,
+      });
+    }
     const match = url.match(/^\/api\/todos\/(\d+)$/);
     if (match) {
       const id = Number(match[1]);
@@ -126,6 +134,37 @@ function pressKey(input, key, init = {}) {
 function openEditor(document, id) {
   rowById(document, id).querySelector(".edit").click();
   return rowById(document, id).querySelector("form.edit");
+}
+
+function handleById(document, id) {
+  return rowById(document, id)?.querySelector(".handle");
+}
+
+function dragEvent(window, type, dataTransfer) {
+  const event = new window.Event(type, { bubbles: true, cancelable: true });
+  if (dataTransfer !== undefined) event.dataTransfer = dataTransfer;
+  return event;
+}
+
+function dataTransferStub() {
+  const data = new Map();
+  return {
+    setData(type, value) {
+      data.set(type, String(value));
+    },
+    getData(type) {
+      return data.get(type) ?? "";
+    },
+  };
+}
+
+function dragHandleTo(sourceHandle, targetRow) {
+  const window = sourceHandle.ownerDocument.defaultView;
+  const dataTransfer = dataTransferStub();
+  sourceHandle.dispatchEvent(dragEvent(window, "dragstart", dataTransfer));
+  targetRow.dispatchEvent(dragEvent(window, "dragover", dataTransfer));
+  targetRow.dispatchEvent(dragEvent(window, "drop", dataTransfer));
+  sourceHandle.dispatchEvent(dragEvent(window, "dragend", dataTransfer));
 }
 
 test("case 4: startup lists every returned todo and the remaining count", async () => {
@@ -1404,6 +1443,190 @@ test("empty case 12: clearing done items shows the active tab's message", async 
   await flush();
   assert.deepEqual(titles(allStarted.document), []);
   assert.equal(emptyText(allStarted.document), "No to-dos yet");
+});
+
+test("reorder case 7: dragging a handle moves the row, sends the full new id order, and a reload keeps it", async () => {
+  const env = setup({
+    todos: [
+      { id: 1, title: "Buy milk", done: true },
+      { id: 2, title: "Water the plants", done: false },
+      { id: 3, title: "Call the dentist", done: false },
+    ],
+  });
+  const { document, calls, state } = await env.start();
+  assert.deepEqual(titles(document), ["Buy milk", "Water the plants", "Call the dentist"]);
+
+  dragHandleTo(handleById(document, 3), rowById(document, 1));
+  await flush();
+
+  const puts = calls.filter((call) => call.method === "PUT");
+  assert.equal(puts.length, 1, "a drop should send exactly one PUT");
+  assert.equal(puts[0].url, "/api/todos/order");
+  assert.deepEqual(puts[0].body, { ids: [3, 1, 2] });
+  assert.deepEqual(titles(document), ["Call the dentist", "Buy milk", "Water the plants"]);
+  assert.deepEqual(
+    state.map((todo) => todo.id),
+    [3, 1, 2],
+    "the fake server should hold the new order",
+  );
+
+  const reloaded = await setup({ todos: state }).start();
+  assert.deepEqual(titles(reloaded.document), [
+    "Call the dentist",
+    "Buy milk",
+    "Water the plants",
+  ]);
+});
+
+test("reorder case 8: clicking the handle sends no PATCH while a row click outside it still toggles", async () => {
+  const env = setup({ todos: [{ id: 1, title: "Buy milk", done: false }] });
+  const { document, calls } = await env.start();
+
+  handleById(document, 1).click();
+  await flush();
+
+  assert.equal(calls.filter((call) => call.method === "PATCH").length, 0);
+  assert.ok(!rowById(document, 1).classList.contains("done"));
+
+  rowById(document, 1).querySelector(".title").click();
+  await flush();
+
+  const patches = calls.filter((call) => call.method === "PATCH");
+  assert.equal(patches.length, 1);
+  assert.deepEqual(patches[0].body, { done: true });
+  assert.ok(rowById(document, 1).classList.contains("done"));
+});
+
+test("reorder case 9: dropping a row on its own position sends no PUT", async () => {
+  const env = setup({
+    todos: [
+      { id: 1, title: "Buy milk", done: true },
+      { id: 2, title: "Water the plants", done: false },
+      { id: 3, title: "Call the dentist", done: false },
+    ],
+  });
+  const { document, calls } = await env.start();
+  const before = titles(document);
+
+  dragHandleTo(handleById(document, 2), rowById(document, 2));
+  await flush();
+
+  assert.equal(calls.filter((call) => call.method === "PUT").length, 0);
+  assert.deepEqual(titles(document), before);
+});
+
+test("reorder case 10: Active and Done disable dragging and send no reorder request", async () => {
+  const env = setup({
+    todos: [
+      { id: 1, title: "Done one", done: true },
+      { id: 2, title: "Open one", done: false },
+      { id: 3, title: "Done two", done: true },
+      { id: 4, title: "Open two", done: false },
+    ],
+  });
+  const { document, calls } = await env.start();
+
+  for (const [label, expected] of [
+    ["Active", ["Open one", "Open two"]],
+    ["Done", ["Done one", "Done two"]],
+  ]) {
+    filterButton(document, label).click();
+    await flush();
+    assert.deepEqual(titles(document), expected);
+
+    const handles = rows(document).map((row) => row.querySelector(".handle"));
+    assert.equal(handles.length, 2);
+    for (const handle of handles) {
+      assert.equal(handle.draggable, false, `${label} handles should not be draggable`);
+      assert.ok(handle.classList.contains("disabled"), `${label} handles should look disabled`);
+    }
+
+    const before = titles(document);
+    dragHandleTo(handles[0], rows(document)[1]);
+    await flush();
+
+    assert.equal(calls.filter((call) => call.method === "PUT").length, 0);
+    assert.deepEqual(titles(document), before);
+  }
+});
+
+test("reorder case 11: an editing row's handle is not draggable", async () => {
+  const env = setup({
+    todos: [
+      { id: 1, title: "Buy milk", done: false },
+      { id: 2, title: "Water the plants", done: false },
+    ],
+  });
+  const { document, calls } = await env.start();
+
+  openEditor(document, 1);
+
+  const editingHandle = handleById(document, 1);
+  assert.ok(editingHandle, "an editing row should still show its handle");
+  assert.equal(editingHandle.draggable, false);
+  assert.ok(editingHandle.classList.contains("disabled"));
+  assert.equal(handleById(document, 2).draggable, true, "other rows stay draggable");
+
+  const before = titles(document);
+  dragHandleTo(editingHandle, rowById(document, 2));
+  await flush();
+
+  assert.equal(calls.filter((call) => call.method === "PUT").length, 0);
+  assert.deepEqual(titles(document), before);
+});
+
+test("reorder case 12: a failed reorder restores the previous order and shows the error", async () => {
+  const failed = setup({
+    todos: [
+      { id: 1, title: "Buy milk", done: true },
+      { id: 2, title: "Water the plants", done: false },
+      { id: 3, title: "Call the dentist", done: false },
+    ],
+    handler: async ({ url, method }) => {
+      if (url === "/api/todos/order" && method === "PUT") {
+        return response(500, { detail: "The server refused the order." });
+      }
+      return null;
+    },
+  });
+  const failedStarted = await failed.start();
+  const failedBefore = titles(failedStarted.document);
+
+  dragHandleTo(handleById(failedStarted.document, 3), rowById(failedStarted.document, 1));
+  await flush();
+
+  assert.equal(failedStarted.calls.filter((call) => call.method === "PUT").length, 1);
+  assert.deepEqual(titles(failedStarted.document), failedBefore);
+  const failedError = failedStarted.document.querySelector(".error");
+  assert.equal(failedError.hidden, false);
+  assert.equal(failedError.textContent, "The server refused the order.");
+
+  const offline = setup({
+    todos: [
+      { id: 1, title: "Buy milk", done: true },
+      { id: 2, title: "Water the plants", done: false },
+      { id: 3, title: "Call the dentist", done: false },
+    ],
+    handler: async ({ url, method }) => {
+      if (url === "/api/todos/order" && method === "PUT") {
+        throw new Error("Network down");
+      }
+      return null;
+    },
+  });
+  const offlineStarted = await offline.start();
+  const offlineBefore = titles(offlineStarted.document);
+
+  dragHandleTo(
+    handleById(offlineStarted.document, 3),
+    rowById(offlineStarted.document, 1),
+  );
+  await flush();
+
+  assert.deepEqual(titles(offlineStarted.document), offlineBefore);
+  const offlineError = offlineStarted.document.querySelector(".error");
+  assert.equal(offlineError.hidden, false);
+  assert.equal(offlineError.textContent, "Network down");
 });
 
 test("empty case 13: a failed initial load shows the error and still renders the empty state", async () => {

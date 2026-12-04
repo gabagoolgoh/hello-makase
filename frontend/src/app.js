@@ -11,6 +11,7 @@ export function createApp({
   let todos = [];
   let editingId = null;
   let filter = "all";
+  let draggedId = null;
 
   root.innerHTML = `
     <div class="head">
@@ -133,14 +134,65 @@ export function createApp({
     renderEmptyState(visible.length === 0);
   }
 
+  function clearDragState() {
+    draggedId = null;
+    for (const row of list.querySelectorAll("li.dragging, li.drag-over")) {
+      row.classList.remove("dragging", "drag-over");
+    }
+  }
+
+  function renderHandle(todo) {
+    const handle = doc.createElement("span");
+    handle.className = "handle";
+    handle.textContent = "⋮⋮";
+    handle.setAttribute("aria-hidden", "true");
+
+    const enabled = filter === "all" && editingId !== todo.id;
+    handle.draggable = enabled;
+    if (!enabled) {
+      handle.classList.add("disabled");
+      return handle;
+    }
+
+    handle.addEventListener("dragstart", (event) => {
+      draggedId = todo.id;
+      if (event.dataTransfer) {
+        event.dataTransfer.setData("text/plain", String(todo.id));
+        event.dataTransfer.effectAllowed = "move";
+      }
+      handle.closest("li")?.classList.add("dragging");
+    });
+    handle.addEventListener("dragend", clearDragState);
+    return handle;
+  }
+
+  function bindDropTarget(row, todo) {
+    row.addEventListener("dragover", (event) => {
+      if (draggedId === null) return;
+      event.preventDefault();
+      row.classList.add("drag-over");
+    });
+    row.addEventListener("dragleave", () => {
+      row.classList.remove("drag-over");
+    });
+    row.addEventListener("drop", (event) => {
+      if (draggedId === null) return;
+      event.preventDefault();
+      const sourceId = draggedId;
+      clearDragState();
+      void reorderTodo(sourceId, todo.id);
+    });
+  }
+
   function renderRow(todo) {
     const row = doc.createElement("li");
     row.className = todo.done ? "todo done" : "todo";
     row.dataset.id = String(todo.id);
 
+    const handle = renderHandle(todo);
     if (editingId === todo.id) {
       row.classList.add("editing");
-      row.append(renderEditor(todo));
+      row.append(handle, renderEditor(todo));
       return row;
     }
 
@@ -184,10 +236,11 @@ export function createApp({
       void deleteTodo(todo);
     });
 
-    row.append(toggle, title, edit, remove);
+    row.append(handle, toggle, title, edit, remove);
+    if (filter === "all") bindDropTarget(row, todo);
 
     row.addEventListener("click", (event) => {
-      if (event.target.closest?.(".toggle, .edit, .delete")) return;
+      if (event.target.closest?.(".toggle, .edit, .delete, .handle")) return;
 
       const selection = doc.getSelection?.();
       if (
@@ -313,6 +366,35 @@ export function createApp({
       render();
     } catch (failure) {
       showError(errorMessage("Could not save the title.", failure));
+    }
+  }
+
+  async function reorderTodo(sourceId, targetId) {
+    const fromIndex = todos.findIndex((todo) => todo.id === sourceId);
+    const toIndex = todos.findIndex((todo) => todo.id === targetId);
+    if (fromIndex === -1 || toIndex === -1 || sourceId === targetId) return;
+
+    const previous = todos.slice();
+    const next = todos.slice();
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    todos = next;
+    clearError();
+    render();
+
+    try {
+      const response = await request(
+        "/api/todos/order",
+        jsonOptions("PUT", { ids: next.map((todo) => todo.id) }),
+        "Could not reorder the to-dos.",
+      );
+      const body = await response.json();
+      if (Array.isArray(body.todos)) todos = body.todos;
+      render();
+    } catch (failure) {
+      todos = previous;
+      render();
+      showError(errorMessage("Could not reorder the to-dos.", failure));
     }
   }
 
