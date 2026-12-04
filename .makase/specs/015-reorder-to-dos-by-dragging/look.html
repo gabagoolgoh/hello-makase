@@ -1,0 +1,24 @@
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'"><meta name="color-scheme" content="light dark"><style>html,body{margin:0;height:100%;overflow:hidden!important}</style></head><body><style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 10px 12px; font-family: system-ui, sans-serif; font-size: 13px; background: #f4f4f2; color: #18181b; }
+  .app { max-width: 32rem; margin: 0 auto; padding: 8px 12px; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 8px; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; align-items: center; gap: 8px; padding: 5px 4px; border-bottom: 1px solid #f4f4f5; }
+  li:last-child { border-bottom: none; }
+  li.dragging { background: #fafafa; border: 1px solid #d4d4d8; border-radius: 5px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+  .handle { color: #a1a1aa; font-size: 12px; line-height: 1; letter-spacing: -1px; cursor: grab; user-select: none; flex-shrink: 0; }
+  li.dragging .handle { color: #52525b; cursor: grabbing; }
+  .toggle { position: relative; width: 15px; height: 15px; background: #ffffff; border: 1.5px solid #a1a1aa; border-radius: 4px; flex-shrink: 0; }
+  li.done .toggle { background: #2563eb; border-color: #2563eb; }
+  li.done .toggle::after { content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid #ffffff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li.done .title { color: #a1a1aa; text-decoration: line-through; }
+  .act { font-size: 11px; color: #71717a; padding: 1px 6px; flex-shrink: 0; }
+</style>
+<div class="app">
+  <ul>
+    <li class="done"><span class="handle">⋮⋮</span><span class="toggle"></span><span class="title">Buy milk</span><span class="act">Edit</span><span class="act">Delete</span></li>
+    <li class="dragging"><span class="handle">⋮⋮</span><span class="toggle"></span><span class="title">Water the plants</span><span class="act">Edit</span><span class="act">Delete</span></li>
+    <li><span class="handle">⋮⋮</span><span class="toggle"></span><span class="title">Call the dentist</span><span class="act">Edit</span><span class="act">Delete</span></li>
+  </ul>
+</div></body></html>
