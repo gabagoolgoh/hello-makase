@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Design 015: Reorder to-dos by dragging</title>
+  <meta name="makase-status" content="Proposed">
+  <meta name="makase-type" content="code">
+  <meta name="makase-id" content="015">
+  <meta name="makase-depends-on" content="">
+  <meta name="makase-merge" content="ask">
+  <link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+<main class="doc">
+
+  <h1>Design 015: Reorder to-dos by dragging</h1>
+  <p class="subtitle">Handle-initiated drag-and-drop in the All view, backed by a full-list order endpoint so the new sequence survives a page reload.</p>
+
+  <dl class="meta">
+    <dt>Status</dt><dd><span class="badge proposed">Proposed</span></dd>
+    <dt>Type</dt><dd>code</dd>
+    <dt>Created</dt><dd>2026-12-04</dd>
+    <dt>Spec</dt><dd><a href="spec.html">015-reorder-to-dos-by-dragging</a></dd>
+    <dt>Depends on</dt><dd>&mdash;</dd>
+    <dt>Merge</dt><dd>needs your approval</dd>
+  </dl>
+
+  <h2>How it works</h2>
+  <p class="tldr">
+    The server gets one new route, <code>PUT /api/todos/order</code>, which accepts the complete
+    list of live IDs and permutes the existing in-memory <code>todos</code> list in place. The
+    client gets a left-hand drag handle on every row; only the handle is draggable, and only in
+    the <code>All</code> view. A drop reorders the local array immediately, sends the full ID
+    sequence, and replaces the local array with the server's canonical response. A failed request
+    restores the previous array and shows the error banner.
+  </p>
+
+  <h3>Backend: one full-list order endpoint</h3>
+  <p>
+    <code>app/main.py</code> gains a request model and one route. The model is deliberately
+    strict about element type, and the route validates the exact permutation before touching the
+    live list:
+  </p>
+  <pre><code>class TodoOrderIn(BaseModel):
+    ids: list[StrictInt]
+
+@app.put("/api/todos/order", response_model=TodoListOut)
+def api_reorder(body: TodoOrderIn) -&gt; TodoListOut:
+    current_ids = [todo.id for todo in todos]
+    if (
+        len(body.ids) != len(current_ids)
+        or len(set(body.ids)) != len(body.ids)
+        or set(body.ids) != set(current_ids)
+    ):
+        raise HTTPException(status_code=422, detail="The order must list every to-do id exactly once.")
+    by_id = {todo.id: todo for todo in todos}
+    todos[:] = [by_id[todo_id] for todo_id in body.ids]
+    return api_list()</code></pre>
+  <p>
+    <code>StrictInt</code> is the important detail: Pydantic's ordinary <code>int</code> would
+    accept JSON strings such as <code>"1"</code> and numeric floats, while the spec refuses
+    non-integer elements with <code>422</code>. A missing <code>ids</code> field, an unparseable
+    JSON body, and a non-list value are refused by Pydantic before the route runs. The route's
+    three checks cover missing IDs, unknown or deleted IDs, duplicate IDs, and a body of the wrong
+    length. Nothing is written until all checks pass.
+  </p>
+  <p>
+    The mutation is a slice assignment into the existing module-level list, not a rebinding of
+    <code>todos</code> and not a rebuild of <code>Todo</code> objects. That keeps the same list
+    object, the same item identities, the same IDs, and the same <code>next_id</code> counter.
+    The response is built by calling the existing <code>api_list()</code>, so the order,
+    <code>TodoOut</code> shape, and derived <code>remaining</code> count stay in one place. The
+    route is registered before <code>DELETE /api/todos/{todo_id}</code> so the literal
+    <code>order</code> segment cannot be mistaken for an ID if the route table changes later.
+  </p>
+
+  <div class="scroll-x">
+    <table>
+      <thead>
+        <tr><th>Request body</th><th>Result</th><th>Live list after the call</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>{"ids": [3, 1, 2]}</code></td><td><code>200</code>, <code>TodoListOut</code> in that order</td><td>Reordered to <code>3, 1, 2</code></td></tr>
+        <tr><td><code>{"ids": []}</code> with an empty list</td><td><code>200</code>, <code>{"todos": [], "remaining": 0}</code></td><td>Still empty</td></tr>
+        <tr><td>The current IDs in their current order</td><td><code>200</code>, unchanged order</td><td>Unchanged</td></tr>
+        <tr><td>Missing ID, unknown ID, deleted ID, or duplicate ID</td><td><code>422</code> with a JSON <code>detail</code></td><td>Unchanged</td></tr>
+        <tr><td>Missing <code>ids</code>, non-integer element, or unparseable JSON</td><td><code>422</code> from Pydantic or the route</td><td>Unchanged</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Frontend: handle-only drag in the All view</h3>
+  <p>
+    <code>frontend/src/app.js</code> keeps the existing <code>createApp({ document, fetch })</code>
+    signature and <code>{ start() }</code> return shape. Inside the closure it adds one piece of
+    drag state, <code>draggedId</code>, and a <code>renderHandle()</code> helper used by
+    <code>renderRow()</code>. A normal row is built in the look's order:
+    <code>span.handle</code>, <code>button.toggle</code>, <code>span.title</code>,
+    <code>button.edit</code>, <code>button.delete</code>. The handle is a decorative
+    <code>span</code> containing <code>⋮⋮</code>, with <code>aria-hidden="true"</code> and no
+    <code>tabindex</code>; the checkbox remains the row's only focusable toggle, as item 011
+    requires. The row itself is never made <code>draggable</code>; only the handle is, so a drag
+    cannot begin from the title or empty space that is also a click-to-toggle target.
+  </p>
+  <p>
+    Reordering is enabled only when <code>filter === "all"</code> and the row is not in inline
+    edit mode. In <code>Active</code> and <code>Done</code>, the handle is rendered with
+    <code>draggable = false</code> and the <code>disabled</code> class, and the row gets no
+    drop listeners. An editing row renders a disabled handle before its existing
+    <code>form.edit</code>, is not draggable, and is not a drop target; other rows in the
+    <code>All</code> view remain draggable while that editor is open.
+  </p>
+
+  <div class="scroll-x">
+    <table>
+      <thead>
+        <tr><th>View or row state</th><th>Handle</th><th>Drag starts</th><th>Can receive a drop</th><th>May send PUT</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>All</code>, normal row</td><td>Visible, enabled</td><td>Yes, from the handle</td><td>Yes</td><td>Yes, if the target is a different row</td></tr>
+        <tr><td><code>All</code>, row in inline edit</td><td>Visible, disabled</td><td>No</td><td>No</td><td>No</td></tr>
+        <tr><td><code>Active</code> or <code>Done</code></td><td>Visible, disabled</td><td>No</td><td>No</td><td>No</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>
+    The drag handlers are bound to the handle for <code>dragstart</code> and
+    <code>dragend</code>, and to each eligible row for <code>dragover</code>,
+    <code>dragleave</code>, and <code>drop</code>. <code>dragstart</code> records
+    <code>draggedId</code>, writes the ID to <code>dataTransfer</code> when it exists, and adds
+    <code>dragging</code> to the source row. <code>dragover</code> calls
+    <code>preventDefault()</code> only while a drag is active and marks the target row with
+    <code>drag-over</code>; <code>dragleave</code> removes that mark when the pointer leaves the
+    row; <code>drop</code> captures both IDs, clears the drag classes, and calls
+    <code>reorderTodo()</code>. <code>dragend</code> is the cleanup path for a cancelled drag.
+  </p>
+  <p>
+    <code>reorderTodo(sourceId, targetId)</code> finds both indices in the full
+    <code>todos</code> array. If either is missing or they are equal, it returns without a
+    request. Otherwise it copies the old array, removes the source, and inserts it at the
+    target's original index. The resulting order is asymmetric in the useful direction: dragging
+    downward lands the row after the target, and dragging upward lands it before the target, so
+    dropping onto any different row always changes the order. The new array is rendered
+    immediately, then <code>PUT /api/todos/order</code> is sent with
+    <code>{"ids": next.map((todo) =&gt; todo.id)}</code>. On success the response's
+    <code>todos</code> array replaces local state and is rendered again. On an error response or
+    a network failure the old array is restored, rendered, and the existing
+    <code>.error</code> banner shows the JSON <code>detail</code> or the fallback
+    <code>Could not reorder the to-dos.</code>
+  </p>
+  <p>
+    The row's existing click handler gets one extra exclusion: a click whose target is
+    <code>.handle</code> does nothing, joining <code>.toggle</code>, <code>.edit</code>, and
+    <code>.delete</code>. The text-selection guard, the <code>editing</code> branch, and every
+    other click path remain as they are.
+  </p>
+
+  <h3>The picked look in the stylesheet</h3>
+  <p>
+    <code>frontend/src/style.css</code> adds only the handle and drag-state rules. The handle is
+    the first child of every row, matching the picked look's hierarchy and placement. The values
+    below are copied from <code>look.html</code>; the existing row gap, divider, padding, toggle,
+    title, edit, delete, and error rules are not restyled.
+  </p>
+  <div class="scroll-x">
+    <table>
+      <thead>
+        <tr><th>Look element</th><th>Stylesheet rule</th><th>Token values</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Left-hand handle</td>
+          <td><code>.handle</code></td>
+          <td><code>color: #a1a1aa</code>; <code>font-size: 12px</code>; <code>line-height: 1</code>; <code>letter-spacing: -1px</code>; <code>cursor: grab</code>; <code>user-select: none</code>; <code>flex-shrink: 0</code></td>
+        </tr>
+        <tr>
+          <td>Row being dragged</td>
+          <td><code>li.dragging</code></td>
+          <td><code>background: #fafafa</code>; <code>border: 1px solid #d4d4d8</code>; <code>border-radius: 5px</code>; <code>box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08)</code></td>
+        </tr>
+        <tr>
+          <td>Handle on the dragged row</td>
+          <td><code>li.dragging .handle</code></td>
+          <td><code>color: #52525b</code>; <code>cursor: grabbing</code></td>
+        </tr>
+        <tr>
+          <td>Disabled handle</td>
+          <td><code>.handle.disabled</code></td>
+          <td><code>color: #d4d4d8</code>; <code>cursor: default</code></td>
+        </tr>
+        <tr>
+          <td>Drop target feedback</td>
+          <td><code>li.drag-over</code></td>
+          <td><code>background: #f4f4f5</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    The disabled colour and the drag-over background reuse tokens already in the stylesheet
+    rather than introducing a new palette. The look's row padding and font sizes are not copied
+    over the existing row metrics, because the spec says the existing layout stays unchanged;
+    the match is in hierarchy, placement, and the handle and drag tokens, not in pixel equality.
+  </p>
+
+  <h2>Decisions</h2>
+  <ol class="decisions">
+    <li>
+      <strong>Full-list <code>PUT /api/todos/order</code> with strict integer IDs</strong>: accept
+      <code>{"ids": [...]}</code> as the complete new order and return <code>TodoListOut</code>,
+      because the spec settled this shape and a permutation is idempotent and maps directly to
+      the DOM order. Rejected relative <code>before</code>/<code>after</code> move commands,
+      which would need their own ambiguity rules and are not what the spec chose. Rejected
+      ordinary <code>list[int]</code>, because Pydantic would coerce strings such as
+      <code>"1"</code> and the spec requires non-integer elements to be a <code>422</code>.
+    </li>
+    <li>
+      <strong>Validate the exact permutation in the route with <code>422</code></strong>: check
+      length, duplicate count, and set equality against the live IDs before any write, because a
+      missing, unknown, or duplicate ID must not silently corrupt the list. Rejected ignoring
+      unknown IDs or appending missing ones, because that would turn a bad client order into a
+      partial reorder. Rejected <code>404</code> for an unknown ID, because the spec calls for
+      <code>422</code> and the request is invalid as a whole, not a missing resource.
+    </li>
+    <li>
+      <strong>Permute in place with <code>todos[:] = ...</code></strong>: preserve the module-level
+      list object and every existing <code>Todo</code> instance, ID, and <code>next_id</code>
+      value, because items 004 and 008 established that the live list must not be reassigned or
+      rebuilt. Rejected <code>todos = sorted(...)</code>, which rebinds the module variable and
+      can strand references; rejected creating new <code>Todo</code> objects, which would
+      needlessly change identity and could disturb the ID contract.
+    </li>
+    <li>
+      <strong>Return through <code>api_list()</code></strong>: reuse the existing serializer so
+      the response has the same <code>TodoListOut</code> shape and the same derived
+      <code>remaining</code> count as every other list response. Rejected a separate reorder
+      response model or a bare <code>204</code>, because the client needs the canonical order and
+      count after the write, and a second serializer would drift.
+    </li>
+    <li>
+      <strong>Register the route before <code>DELETE /api/todos/{todo_id}</code></strong>: keep
+      the literal <code>order</code> segment ahead of the parameterised route, because the
+      <code>done</code> route already relies on that ordering for the same reason. Rejected
+      relying only on the different HTTP method, which works today but is a fragile accident of
+      the route table.
+    </li>
+    <li>
+      <strong>Only the handle is draggable; the row is not</strong>: make <code>span.handle</code>
+      the sole drag origin, because the row click already toggles <code>done</code> and a
+      row-level drag would collide with clicking and text selection. Rejected making the whole
+      row draggable, which the spec explicitly did not pick. Rejected making the handle a
+      <code>button</code>, because there is no keyboard reordering in scope and a focusable
+      button that cannot be operated by keyboard would add a dead tab stop.
+    </li>
+    <li>
+      <strong>The handle is decorative and <code>aria-hidden</code></strong>: keep the checkbox as
+      the row's only focusable toggle, preserving item 011's accessibility contract, because
+      pointer dragging is the only reorder interaction this item promises. Rejected a focusable
+      drag control with <code>role</code> and keyboard handlers, which would widen scope into the
+      keyboard reordering the spec excludes.
+    </li>
+    <li>
+      <strong>Drop inserts at the target's original index</strong>: dragging downward lands after
+      the target and dragging upward lands before it, so every drop on a different row produces a
+      visible move. Rejected before/after insertion based on pointer half, because it needs
+      geometry that jsdom does not provide and the spec does not ask for that precision. Rejected
+      always inserting before or always after, because dropping onto the adjacent row in one
+      direction would then be a no-op and look broken.
+    </li>
+    <li>
+      <strong>Optimistic local reorder with rollback</strong>: render the new order immediately,
+      send the PUT, then adopt the server's returned array; on failure restore the saved array and
+      show the error. Rejected waiting for the server before moving the row, because the drag
+      would appear to do nothing during latency and the required rollback path would be untested.
+      Rejected leaving the old order on failure without an explicit restore, because the spec
+      requires the previous row order to come back.
+    </li>
+    <li>
+      <strong>Reordering only in <code>All</code>, and only for non-editing rows</strong>: disable
+      the handle and all drop listeners in <code>Active</code>/<code>Done</code>, and disable the
+      handle and drop target on a row while its editor is open. Rejected keeping enabled handles
+      in filtered views, because the user would reorder around hidden items. Rejected disabling
+      every row whenever any row is editing, because the spec only requires the editing row to be
+      disabled and other rows can safely remain draggable.
+    </li>
+    <li>
+      <strong>Keep the disabled handle visible in filtered and editing states</strong>: render the
+      same <code>⋮⋮</code> affordance with the <code>disabled</code> class, preserving the look's
+      left-hand column and making the unavailable action legible. Rejected hiding the handle in
+      those states, because the row layout would jump and the user would lose the explanation for
+      why dragging does not work.
+    </li>
+    <li>
+      <strong>Add only the new CSS rules and reuse existing tokens</strong>: copy the look's
+      handle and dragging values, and use the existing muted and disabled colours for the
+      disabled handle and drag-over state. Rejected restyling the existing row padding, toggle,
+      title, actions, or error banner to match the look's pixels, because the spec says those
+      existing styles stay unchanged. Rejected a new accent colour for drag-over, because the
+      look is quiet and the existing palette already has suitable tokens.
+    </li>
+    <li>
+      <strong>Verify with TestClient and jsdom, not a browser</strong>: put the endpoint cases in
+      <code>tests/test_api.py</code> and the drag cases in <code>frontend/test/app.test.mjs</code>,
+      which <code>tests/test_frontend.py</code> runs through Node. Rejected Playwright, Selenium,
+      or a manual browser script in the battery, because the pod has no browser and the existing
+      suite already uses in-process API tests plus jsdom.
+    </li>
+  </ol>
+
+  <h2>What deliberately does NOT change</h2>
+  <ul>
+    <li>
+      <strong>The existing JSON API surface.</strong> <code>GET /api/todos</code>,
+      <code>POST /api/todos</code>, <code>PATCH /api/todos/{todo_id}</code>,
+      <code>DELETE /api/todos/done</code>, and <code>DELETE /api/todos/{todo_id}</code> keep their
+      paths, status codes, request models, response models, title trimming, and error behavior.
+      <code>TodoOut</code>, <code>TodoListOut</code>, <code>TodoIn</code>, <code>TodoPatch</code>,
+      <code>STARTERS</code>, <code>reset()</code>, <code>find()</code>, <code>add()</code>, and the
+      <code>next_id</code> reservation rule are untouched.
+    </li>
+    <li>
+      <strong>In-memory storage and ID behavior.</strong> Reordering does not persist to a file or
+      database, does not add or remove IDs, does not reuse a deleted ID, and does not reset
+      <code>next_id</code>. A new to-do after a reorder still appends to the end of the live list.
+    </li>
+    <li>
+      <strong>The front end's existing interactions.</strong> Adding, row-click toggling with the
+      text-selection guard, the checkbox, inline editing and its Save/Cancel/Escape paths,
+      deleting, clearing done, filtering, the empty-state message, the full-list remaining count,
+      the error banner, and the <code>createApp({ document, fetch })</code> /
+      <code>{ start() }</code> contract all keep their current behavior. The handle is an
+      additional child and an additional click exclusion, not a replacement for any of them.
+    </li>
+    <li>
+      <strong>Filter state and visibility.</strong> The <code>All</code>, <code>Active</code>, and
+      <code>Done</code> tabs remain client-side state over the full <code>todos</code> array; the
+      count still derives from every open item, and switching filters still cancels an open
+      editor. No filter is persisted in the URL or <code>localStorage</code>.
+    </li>
+    <li>
+      <strong>The existing styles.</strong> The layout, filter bar, <code>.toggle</code>,
+      <code>.edit</code>, <code>.delete</code>, <code>.error</code>, <code>.empty</code>, add
+      form, and row divider rules are not restyled. Only the handle, dragging, drag-over, and
+      disabled-handle rules are added.
+    </li>
+    <li>
+      <strong>The build and serving setup.</strong> <code>frontend/src/main.js</code>,
+      <code>frontend/index.html</code>, <code>frontend/vite.config.js</code>, and
+      <code>package.json</code> do not change. <code>frontend/dist/</code> remains a generated,
+      gitignored build artifact produced by <code>npm run build</code>; it is not committed. The
+      <code>StaticFiles</code> mount stays after every <code>/api</code> route.
+    </li>
+    <li>
+      <strong>No new runtime dependency, no locking, and no persistence.</strong> The feature uses
+      the browser's native drag-and-drop and the existing FastAPI/Pydantic/Vite stack. No
+      database, file store, accounts, multi-list support, keyboard reordering shortcuts, or
+      multi-row selection dragging is introduced.
+    </li>
+  </ul>
+
+  <h2>Verification plan</h2>
+  <p>
+    The battery has no browser, so every automated check below runs in process with
+    <code>TestClient</code> or under jsdom. The only visual comparison is the by-hand merge-gate
+    check at the end.
+  </p>
+  <div class="scroll-x">
+    <table>
+      <thead>
+        <tr><th>Check</th><th>How it runs</th><th>Pass threshold</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Order endpoint cases</td>
+          <td><code>uv run pytest tests/test_api.py</code></td>
+          <td>
+            Exit 0. A valid permutation returns <code>200</code> with the new order and a
+            following <code>GET</code> matches it. <code>{"ids": []}</code> on an empty list
+            returns exactly <code>{"todos": [], "remaining": 0}</code>. Re-sending the current
+            order is a <code>200</code> no-op. Missing, unknown, deleted, or duplicate IDs,
+            missing <code>ids</code>, non-integer elements, and unparseable JSON all return
+            <code>422</code>, and <code>snapshot()</code> is byte-for-byte equal to the pre-call
+            list.
+          </td>
+        </tr>
+        <tr>
+          <td>Order survives other mutations</td>
+          <td><code>uv run pytest tests/test_api.py</code></td>
+          <td>
+            After a reorder, a new POST is at the end; a PATCH of title or done keeps the item at
+            its reordered index; deleting one item and clearing done preserve the relative order
+            of everything that remains.
+          </td>
+        </tr>
+        <tr>
+          <td>Drag-and-drop cases</td>
+          <td><code>uv run pytest tests/test_frontend.py</code> (runs <code>node --test test/app.test.mjs</code>)</td>
+          <td>
+            Exit 0. A handle-initiated drag from one row to another produces the new
+            <code>titles(document)</code> order and exactly one
+            <code>PUT /api/todos/order</code> whose body is the full new ID list. Dropping on the
+            same row sends no PUT. Clicking the handle sends no PATCH, while clicking the row
+            outside the handle still toggles. In <code>Active</code> and <code>Done</code>, the
+            handle is not draggable and dispatching drag/drop events produces no reorder and no
+            PUT. An editing row's handle is not draggable. A failed PUT restores the previous
+            <code>titles(document)</code> order and shows the detail in <code>.error</code>.
+          </td>
+        </tr>
+        <tr>
+          <td>Build and serve</td>
+          <td><code>uv run pytest tests/test_main.py</code>, which runs <code>npm run build</code></td>
+          <td>
+            The build exits 0, writes <code>frontend/dist/index.html</code> plus every asset it
+            names, <code>GET /</code> returns the built index with status <code>200</code>, and
+            every referenced asset returns <code>200</code> with a non-empty body. The old form
+            routes still answer <code>404</code> or <code>405</code>.
+          </td>
+        </tr>
+        <tr>
+          <td>Whole suite</td>
+          <td><code>uv run pytest</code></td>
+          <td>Exit 0 with no failures or errors, including all pre-existing cases.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>By-hand check at the merge gate</h3>
+  <p>
+    Open the preview at <code>/</code> and compare the built page with
+    <a href="look.html"><code>look.html</code></a>. Each row must show the <code>⋮⋮</code> handle
+    as its leftmost element, muted and with the same left-hand placement and hierarchy as the
+    picked look; the dragged row must take the look's lifted card treatment. Drag a row to a new
+    position in <code>All</code>, reload the page, and confirm the order sticks. Switch to
+    <code>Active</code> and <code>Done</code> and confirm the handles are visibly disabled and
+    cannot start a drag. Open inline edit on a row and confirm that row's handle is disabled.
+    Click a row away from its controls and handle to confirm it still toggles, and click a handle
+    to confirm it does not toggle. This is a human visual check, not part of the battery.
+  </p>
+
+</main>
+<footer class="doc-footer">
+  makase · spec-driven development · <a href="../000-vision.html">vision</a> · <a href="spec.html">spec</a>
+</footer>
+</body>
+</html>
