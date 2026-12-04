@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tasks 015: Reorder to-dos by dragging</title>
-  <meta name="makase-status" content="Proposed">
+  <meta name="makase-status" content="Complete">
   <meta name="makase-type" content="code">
   <meta name="makase-id" content="015">
   <meta name="makase-depends-on" content="">
@@ -18,7 +18,7 @@
   <p class="subtitle">A full-permutation order endpoint, a native drag handle on every row, and optimistic rollback when the save fails.</p>
 
   <dl class="meta">
-    <dt>Status</dt><dd><span class="badge proposed">Proposed</span></dd>
+    <dt>Status</dt><dd><span class="badge complete">Complete</span></dd>
     <dt>Type</dt><dd>code</dd>
     <dt>Spec</dt><dd><a href="spec.html">Reorder to-dos by dragging</a></dd>
     <dt>Design</dt><dd><a href="design.html">Design 015</a></dd>
@@ -46,6 +46,9 @@
     new id sequence, and restores the previous order with an error message when the save fails. Reordering is disabled
     in the <code>Active</code> and <code>Done</code> views and on a row whose inline editor is open.
   </p>
+
+  <h2>What shipped</h2>
+  <p>To-dos can now be reordered by dragging a new <code>⋮⋮</code> handle on the left of each row in the <code>All</code> view, backed by a <code>PUT /api/todos/order</code> endpoint that stores the full id sequence in the existing in-memory list so the new order survives a page reload, with dragging disabled in <code>Active</code>/<code>Done</code> and on a row being edited, and a failed save rolling the rows back with the error banner.</p>
 
   <table class="groups">
     <tr><td>A</td><td>Add the order endpoint and its API tests</td></tr>
