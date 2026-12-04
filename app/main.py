@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, StrictInt, field_validator
 
 app = FastAPI(title="makase-todo")
 
@@ -107,6 +107,20 @@ class TodoPatch(BaseModel):
         return cleaned
 
 
+class TodoOrderIn(BaseModel):
+    """The full list of live ids, in their new order."""
+
+    ids: list[StrictInt]
+
+    @field_validator("ids")
+    @classmethod
+    def complete_permutation(cls, ids: list[int]) -> list[int]:
+        live = {todo.id for todo in todos}
+        if len(ids) != len(live) or set(ids) != live:
+            raise ValueError("The order must list every to-do exactly once.")
+        return ids
+
+
 def find(todo_id: int) -> Todo:
     """The to-do with that id, or a JSON 404 when it is not on the list."""
     todo = next((one for one in todos if one.id == todo_id), None)
@@ -141,6 +155,17 @@ def api_update(todo_id: int, body: TodoPatch) -> TodoOut:
     if body.done is not None:
         todo.done = body.done
     return TodoOut(id=todo.id, title=todo.title, done=todo.done)
+
+
+@app.put("/api/todos/order", response_model=TodoListOut)
+def api_reorder(body: TodoOrderIn) -> TodoListOut:
+    """Put the live list into the order of the full id permutation, answering 200."""
+    order = {todo_id: index for index, todo_id in enumerate(body.ids)}
+    todos.sort(key=lambda todo: order.get(todo.id, len(order)))
+    return TodoListOut(
+        todos=[TodoOut(id=one.id, title=one.title, done=one.done) for one in todos],
+        remaining=sum(1 for one in todos if not one.done),
+    )
 
 
 @app.delete("/api/todos/done", status_code=204)
