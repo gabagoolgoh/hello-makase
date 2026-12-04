@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tasks 015: Reorder to-dos by dragging</title>
-  <meta name="makase-status" content="Proposed">
+  <meta name="makase-status" content="Complete">
   <meta name="makase-type" content="code">
   <meta name="makase-id" content="015">
   <meta name="makase-depends-on" content="">
@@ -18,12 +18,15 @@
   <p class="subtitle">A full-list order endpoint on the server, and a handle-only drag in the All view that keeps the new sequence across a reload.</p>
 
   <dl class="meta">
-    <dt>Status</dt><dd><span class="badge proposed">Proposed</span></dd>
+    <dt>Status</dt><dd><span class="badge complete">Complete</span></dd>
     <dt>Type</dt><dd>code</dd>
     <dt>Spec</dt><dd><a href="spec.html">Reorder to-dos by dragging</a></dd>
     <dt>Depends on</dt><dd>&mdash;</dd>
     <dt>Merge</dt><dd>needs your approval</dd>
   </dl>
+
+  <h2>What shipped</h2>
+  <p>Dragging a to-do by the new left-hand handle in the All view moves it to a new position and saves the full ID sequence through <code>PUT /api/todos/order</code>, so the order survives a page reload, while dragging stays disabled in the Active and Done tabs and on a row being edited.</p>
 
   <h2>How this is checked</h2>
   <p>
